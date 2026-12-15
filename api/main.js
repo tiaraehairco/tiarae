@@ -217,7 +217,7 @@ const routes = {
     for (const m of q) if (await LP.mail(m.draft, m.email, m.vars)) { await track(m.number, 'sent:' + m.draft); sent.push(m.number); } else if (Date.now() - Date.parse(m.at) < 2 * 864e5) left.push(m);
     if (q.length) await L.setSetting('emailQueue', left);
     if ((await L.keys()).loopsKey) { const ls = await LP.state(); // a few per run keeps the check quick
-      for (const d of (await LP.getDrafts()).filter(x => x.type !== 'list' && !(ls.ids[x.id] && ls.synced[x.id] === LP.hash(x))).slice(0, 4)) await LP.syncTx(d).catch(e => console.error('Loops sync', d.id, e.message)); }
+      for (const d of (await LP.getDrafts()).filter(x => x.type !== 'list' && !(ls.ids[x.id] && ls.synced[x.id] === LP.hash(x))).slice(0, 4)) await LP.syncTx(d).catch(async e => { console.error('Loops sync', d.id, e.message); const st = await LP.state(); st.lastError = {at: new Date().toISOString(), draft: d.id, message: String(e.message).slice(0, 500)}; await L.setSetting('loopsState', st); }); }
     const pending = await sql()`select * from orders where status = 'Awaiting payment' and created_at < now() - interval '1 hour' and created_at > now() - interval '3 days'`;
     for (const o of pending) if (!(log[o.number] || {})['sent:awaiting-payment'] && await LP.mail('awaiting-payment', o.email, E.orderFields(o))) { await track(o.number, 'sent:awaiting-payment'); sent.push(o.number); }
     const due = Object.entries(log).filter(([, v]) => v.Delivered && !v['sent:review'] && Date.now() - Date.parse(v.Delivered) > 14 * 864e5).map(([n]) => n);

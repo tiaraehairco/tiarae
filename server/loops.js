@@ -73,7 +73,11 @@ const sendTx = async (draftId, email, vars, by = 'website') => {
 // the website's own emails never stop an order or sign-up from going through
 const mail = async (draftId, email, vars) => {
   if (!(await L.keys()).loopsKey) { console.warn(`Email not sent: Loops is not connected (${draftId}).`); return false; }
-  try { return await sendTx(draftId, email, vars); } catch (e) { console.error('Email not sent', draftId, e.message); return false; }
+  try { return await sendTx(draftId, email, vars); } catch (e) { console.error('Email not sent', draftId, e.message);
+    // kept in the Sent list with the reason, so a failure can be seen and fixed
+    const d = (await getDrafts().catch(() => [])).find(x => x.id === draftId) || {};
+    await log({draft: draftId, name: d.name || draftId, to: email, subject: d.subject ? fill(d.subject, f => vars[f] || '') : '', by: 'website', status: 'Not sent', error: String(e.message).slice(0, 500)}).catch(() => {});
+    return false; }
 };
 
 // ---------- campaigns (to the mailing list) ----------
