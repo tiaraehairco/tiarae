@@ -440,7 +440,7 @@ const emailCustomer = async o => { if (!mail) await loadMail();
   drawer(`Email ${o.name.split(' ')[0]}`, `<div class="picks">${mail.drafts.filter(d => d.type === 'customer').map(d => `<button data-id="${esc(d.id)}"><b>${esc(d.name)}${d.when ? tip(d.when) : ''}</b></button>`).join('')}</div>`, '', {wide: true});
   $$('.picks button').forEach(b => b.addEventListener('click', () => openDraft(mail.drafts.find(d => d.id === b.dataset.id), {order: o, tab: 'send'}))); };
 
-// ---------- media: replace website photos and videos, kept at the original size and file type ----------
+// ---------- media helpers: photos fitted to a size, and video cover photos ----------
 const imgSrc = (p, ver) => ver[p] ? `/api/img?p=${encodeURIComponent(p)}&v=${ver[p]}` : '/' + p;
 const loadImg = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error('That file could not be opened. Please choose a JPG or PNG photo')); i.src = src; });
 const blobOf = c => new Promise(ok => c.toBlob(ok, 'image/jpeg', 0.86));
@@ -453,31 +453,126 @@ const fitPhoto = async (file, w, h, png) => { const url = URL.createObjectURL(fi
     if (png) return new Promise(ok => c.toBlob(ok, 'image/png'));
     for (const q of [0.86, 0.78, 0.7, 0.6]) { const b = await new Promise(ok => c.toBlob(ok, 'image/jpeg', q)); if (b.size < 2.8e6) return b; }
     return new Promise(ok => c.toBlob(ok, 'image/jpeg', 0.5)); } finally { URL.revokeObjectURL(url); } };
-// the cover photo for a new video is taken from its first second
-const videoCover = (file, w, h) => new Promise((ok, no) => { const v = document.createElement('video'), url = URL.createObjectURL(file); v.muted = true; v.playsInline = true; v.preload = 'auto';
-  v.onloadeddata = () => { v.currentTime = Math.min(0.5, (v.duration || 1) / 2); };
-  v.onseeked = async () => { const b = await blobOf(cover(v, v.videoWidth, v.videoHeight, w, h)); URL.revokeObjectURL(url); ok(b); };
-  v.onerror = () => { URL.revokeObjectURL(url); no(new Error('That video could not be opened. Please choose an MP4 video')); }; v.src = url; });
-const media = async () => { const d = await api('images'); let ver = d.versions; const groups = [...new Set(d.images.map(x => x.group))], shut = media.shut || (media.shut = new Set(groups.slice(1)));
-  const tile = x => `<button class="imgt" data-p="${esc(x.path)}"><span class="ph">${x.kind === 'video' ? `<img src="${imgSrc(x.poster, ver)}" alt="" loading="lazy"><i class="play"></i>` : `<img src="${imgSrc(x.path, ver)}" alt="" loading="lazy">`}</span><span class="nm">${esc(x.name)}${ver[x.path] || (x.poster && ver[x.poster]) ? '<i class="dot" title="Replaced"></i>' : ''}</span></button>`;
-  const draw = () => { view.innerHTML = head('Media', '', '', 'A new photo is cropped and resized to match the one it replaces') + groups.map(g => { const xs = d.images.filter(x => x.group === g);
-      return `<details class="mg"${shut.has(g) ? '' : ' open'} data-g="${esc(g)}"><summary><svg class="i" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>${esc(g)}<span class="n">${xs.length}</span></summary><div class="imgs">${xs.map(tile).join('')}</div></details>`; }).join('');
+// ---------- home page uploads: any photo or video, stored as a new file, in parts so long videos fit ----------
+const mediaSrc = (p, ver) => /^media\//.test(p) ? `/api/img?p=${encodeURIComponent(p)}` : imgSrc(p, ver);
+const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(10)), b => (b % 36).toString(36)).join('') + Date.now().toString(36);
+// a photo scaled so its longest side is at most `max`, as a JPEG
+const shrink = async (file, max) => { const url = URL.createObjectURL(file);
+  try { const i = await loadImg(url), r = Math.min(1, max / Math.max(i.naturalWidth, i.naturalHeight)), w = Math.round(i.naturalWidth * r), h = Math.round(i.naturalHeight * r);
+    const c = cover(i, i.naturalWidth, i.naturalHeight, w, h); return new Promise(ok => c.toBlob(ok, 'image/jpeg', 0.86)); } finally { URL.revokeObjectURL(url); } };
+// the cover photo for a video, taken from its first second at the video's own shape
+const videoStill = file => new Promise((ok, no) => { const v = document.createElement('video'), url = URL.createObjectURL(file); v.muted = true; v.playsInline = true; v.preload = 'auto';
+  const bad = () => { URL.revokeObjectURL(url); no(new Error('That video could not be opened. Please choose an MP4 or MOV video')); };
+  v.onloadeddata = () => { if (!v.videoWidth) return bad(); v.currentTime = Math.min(0.5, (v.duration || 1) / 2); };
+  v.onseeked = async () => { const r = Math.min(1, 1080 / Math.max(v.videoWidth, v.videoHeight)), w = Math.round(v.videoWidth * r), h = Math.round(v.videoHeight * r);
+    const b = await blobOf(cover(v, v.videoWidth, v.videoHeight, w, h)); URL.revokeObjectURL(url); ok(b); };
+  v.onerror = bad; v.src = url; });
+// H.264 plays on every phone and browser; HEVC, the iPhone's default, does not play in most Android browsers
+const plays = async file => { const b = new Uint8Array(await file.arrayBuffer()), has = t => { const c = [...t].map(x => x.charCodeAt(0));
+    for (let i = 0, n = b.length - 3; i < n; i++) if (b[i] === c[0] && b[i + 1] === c[1] && b[i + 2] === c[2] && b[i + 3] === c[3]) return true; return false; };
+  return has('avc1') || has('avc3'); };
+const PART = 3.5e6;
+const upload = async (path, blob, step) => { const type = path.endsWith('.mp4') ? 'video/mp4' : 'image/jpeg';
+  for (let at = 0; at < blob.size; at += PART) { const piece = blob.slice(at, at + PART, type), q = `media-part?path=${encodeURIComponent(path)}&at=${at}&total=${blob.size}`;
+    await api(q, piece).catch(() => api(q, piece)); if (step) step(Math.min(1, (at + PART) / blob.size)); } };
+
+// ---------- media: the home page's banner and community section, and the shade photos ----------
+const HERO_N = [[3, 'Three photos'], [2, 'Two photos'], [1, 'One photo']], HERO_R = {3: '3/4', 2: '4/3', 1: '21/9'};
+const FOCUS = [[20, 'Top'], [45, 'Centre'], [80, 'Bottom']];
+const near = y => FOCUS.reduce((a, f) => Math.abs(f[0] - y) < Math.abs(a[0] - y) ? f : a)[0];
+const opts = (list, v) => list.map(([k, n]) => `<option value="${esc(k)}"${String(k) === String(v) ? ' selected' : ''}>${esc(n)}</option>`).join('');
+const media = async () => { const d = await api('images'); let ver = d.versions, home = d.home; const cat = d.catalogue;
+  const groups = [...new Set(d.images.map(x => x.group))], shut = media.shut || (media.shut = new Set(groups));
+  const saveHome = async next => { const r = await api('home', next); home = r.home; draw(); };
+  const group = (g, n, inner, extra = '', info = '') => `<details class="mg"${shut.has(g) ? '' : ' open'} data-g="${esc(g)}"><summary><svg class="i" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>${esc(g)}${info ? tip(info) : ''}<span class="n">${n}</span></summary>${extra}${inner}</details>`;
+  const tile = x => `<button class="imgt" data-p="${esc(x.path)}"><span class="ph"><img src="${imgSrc(x.path, ver)}" alt="" loading="lazy"></span><span class="nm">${esc(x.name)}${ver[x.path] ? '<i class="dot" title="Replaced"></i>' : ''}</span></button>`;
+  const heroTile = (s, i) => `<button class="imgt" data-hero="${i}"><span class="ph" style="aspect-ratio:${HERO_R[home.hero.n]}"><img src="${mediaSrc(s.src, ver)}" alt="" style="object-position:50% ${+s.y}%"></span><span class="nm">Photo ${i + 1}</span></button>`;
+  const commTile = (t, i) => `<button class="imgt" data-c="${i}" draggable="true"><span class="ph tall"><img src="${mediaSrc(t.kind === 'video' ? t.poster : t.src, ver)}" alt="" loading="lazy">${t.kind === 'video' ? '<i class="play"></i>' : ''}</span><span class="nm">${esc(t.caption)}</span></button>`;
+  const draw = () => { const h = home.hero;
+    view.innerHTML = head('Media', '', '', 'Click a photo or video to change it. Changes go live at once') +
+      group('Banner', h.n, `<div class="imgs hero n${h.n}">${h.slots.slice(0, h.n).map(heroTile).join('')}</div>`,
+        `<div class="mrow"><span class="pick"><select id="hN" aria-label="Layout">${opts(HERO_N, h.n)}</select>${caret}</span></div>`, 'The photos across the top of the home page') +
+      group('Community', home.community.length, `<div class="imgs comm">${home.community.map(commTile).join('')}<button class="imgt add" id="cAdd"><span class="ph tall"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span><span class="nm">Add</span></button></div>`,
+        '', '“You’re in good company” on the home page. Drag to reorder') +
+      groups.map(g => { const xs = d.images.filter(x => x.group === g); return group(g, xs.length, `<div class="imgs">${xs.map(tile).join('')}</div>`); }).join('');
     $$('details.mg', view).forEach(el => el.addEventListener('toggle', () => el.open ? shut.delete(el.dataset.g) : shut.add(el.dataset.g)));
-    $$('.imgt', view).forEach(b => b.addEventListener('click', () => open(d.images.find(x => x.path === b.dataset.p)))); };
-  const open = async x => { const video = x.kind === 'video', orig = await loadImg('/' + (video ? x.poster : x.path)), w = orig.naturalWidth, h = orig.naturalHeight, png = x.path.endsWith('.png'); let file = null, pic = null;
-    const changed = ver[x.path] || (x.poster && ver[x.poster]);
-    drawer(`${x.group}, ${x.name}`, `<div class="imgv">${video ? `<video id="iNow" src="${imgSrc(x.path, ver)}" poster="${imgSrc(x.poster, ver)}" controls playsinline muted style="aspect-ratio:${w}/${h}"></video>` : `<img id="iNow" src="${imgSrc(x.path, ver)}" alt="" style="aspect-ratio:${w}/${h}">`}</div>
-      <label class="btn g" style="margin-top:16px;width:100%">${video ? 'Choose video' : 'Choose photo'}<input type="file" id="iFile" accept="${video ? 'video/mp4' : 'image/jpeg,image/png,image/webp,image/heic'}" hidden></label>`,
-      `${changed ? '<button class="btn g" id="iRestore">Restore original</button>' : '<span></span>'}<button class="btn" id="iSave" disabled>Save</button>`);
+    $$('summary .tipi', view).forEach(el => el.addEventListener('click', e => e.preventDefault()));
+    $$('[data-p]', view).forEach(b => b.addEventListener('click', () => open(d.images.find(x => x.path === b.dataset.p))));
+    $$('[data-hero]', view).forEach(b => b.addEventListener('click', () => heroSlot(+b.dataset.hero)));
+    $$('[data-c]', view).forEach(b => b.addEventListener('click', () => commItem(+b.dataset.c)));
+    $('#cAdd').addEventListener('click', () => commItem(-1));
+    $('#hN').addEventListener('change', e => run(null, () => saveHome({...home, hero: {...home.hero, n: +e.target.value}}), 'Layout saved'));
+    // drag a community tile onto another to move it there
+    let from = -1; const tiles = $$('[data-c]', view);
+    tiles.forEach(b => { b.addEventListener('dragstart', e => { from = +b.dataset.c; e.dataTransfer.effectAllowed = 'move'; b.classList.add('drag'); });
+      b.addEventListener('dragend', () => { b.classList.remove('drag'); tiles.forEach(x => x.classList.remove('over')); });
+      b.addEventListener('dragover', e => { if (from < 0) return; e.preventDefault(); tiles.forEach(x => x.classList.toggle('over', x === b)); });
+      b.addEventListener('drop', e => { e.preventDefault(); const to = +b.dataset.c, f = from; from = -1; if (f < 0 || f === to) return;
+        const list = home.community.slice(); list.splice(to, 0, list.splice(f, 1)[0]); run(null, () => saveHome({...home, community: list}), 'Order saved'); }); }); };
+
+  // a banner photo: any photo, with the part to keep in view
+  const heroSlot = i => { const s = home.hero.slots[i], orig = d.original.hero.slots[i], r = HERO_R[home.hero.n]; let file = null;
+    drawer(`Banner, photo ${i + 1}`, `<div class="imgv"><img id="hNow" src="${mediaSrc(s.src, ver)}" alt="" style="aspect-ratio:${r};object-position:50% ${+s.y}%"></div>
+      <label class="btn g" style="margin-top:16px;width:100%">Choose photo<input type="file" id="hFile" accept="image/jpeg,image/png,image/webp,image/heic" hidden></label>
+      <label class="f"><span>Focus${tip('The part of the photo kept in view')}</span><select class="input" id="hY">${opts(FOCUS, near(s.y))}</select></label>`,
+      `${s.src !== orig.src ? '<button class="btn g" id="hRestore">Restore original</button>' : '<span></span>'}<button class="btn" id="hSave" disabled>Save</button>`);
+    const ready = () => { $('#hSave').disabled = !file && +$('#hY').value === near(s.y); };
+    $('#hY').addEventListener('change', () => { $('#hNow').style.objectPosition = `50% ${$('#hY').value}%`; ready(); });
+    $('#hFile').addEventListener('change', async e => { const f = e.target.files[0]; if (!f) return;
+      try { file = await shrink(f, 2400); $('#hNow').src = URL.createObjectURL(file); ready(); } catch (err) { e.target.value = ''; toast(err.message, true); } });
+    const put = slot => { const slots = home.hero.slots.slice(); slots[i] = slot; return saveHome({...home, hero: {...home.hero, slots}}); };
+    $('#hSave').addEventListener('click', e => { const b = e.currentTarget; run(b, async () => { let src = s.src;
+      if (file) { src = `media/${newId()}.jpg`; b.textContent = 'Uploading'; await upload(src, file); }
+      await put({src, y: file || +$('#hY').value !== near(s.y) ? +$('#hY').value : s.y}); closeDrawer(); }, 'Banner saved').then(() => { if (b.isConnected) b.textContent = 'Save'; }); });
+    const rs = $('#hRestore'); rs && rs.addEventListener('click', e => { if (confirm('Restore the original photo?')) run(e.currentTarget, async () => { await put({...orig}); closeDrawer(); }, 'Original restored'); }); };
+
+  // a community photo or video: new, replaced, captioned, linked to a product, moved or removed
+  const commItem = i => { const t = i >= 0 ? home.community[i] : null, n = home.community.length + (t ? 0 : 1); let pick = null;
+    const prev = (kind, src, poster) => kind === 'video' ? `<video src="${src}" poster="${poster}" controls playsinline muted></video>` : kind ? `<img src="${src}" alt="">` : '<div class="none">No photo or video yet</div>';
+    const shades = p => cat[p] ? cat[p].shades : [], lens = p => cat[p] ? cat[p].lens : [];
+    drawer(t ? 'Community' : 'Add to community', `<div class="imgv tall" id="cNow">${t ? prev(t.kind, mediaSrc(t.src, ver), t.kind === 'video' ? mediaSrc(t.poster, ver) : '') : prev()}</div>
+      <label class="btn g" style="margin-top:16px;width:100%"><span id="cPickT">${t ? 'Replace' : 'Choose photo or video'}</span><input type="file" id="cFile" accept="image/jpeg,image/png,image/webp,image/heic,video/mp4,video/quicktime" hidden></label>
+      <label class="f"><span>Caption${tip('The style, for example Boho knotless')}</span><input class="input" id="cCap" maxlength="60" value="${esc(t ? t.caption : '')}"></label>
+      <div class="fills"><label class="f"><span>Product${tip('Shows an Add to cart button for this hair')}</span><select class="input" id="cPro"><option value="">None</option>${opts(Object.entries(cat).map(([k, c]) => [k, c.name]), t ? t.product : '')}</select></label>
+        <label class="f">Shade<select class="input" id="cSh"></select></label>
+        <label class="f">Length<select class="input" id="cLen"></select></label>
+        <label class="f">Position<select class="input" id="cPos">${opts(Array.from({length: n}, (_, k) => [k, String(k + 1)]), t ? i : n - 1)}</select></label></div>`,
+      `${t ? '<button class="btn danger" id="cDel">Remove</button>' : '<span></span>'}<button class="btn g" data-close>Cancel</button><button class="btn" id="cSave">Save</button>`);
+    $('[data-close]').addEventListener('click', closeDrawer);
+    const fillPro = (sh, ln) => { const p = $('#cPro').value;
+      $('#cSh').innerHTML = opts(shades(p).map(x => [x, x]), sh); $('#cLen').innerHTML = opts(lens(p).map(x => [x, inches(x)]), ln);
+      $('#cSh').disabled = $('#cLen').disabled = !p; };
+    fillPro(t && t.shade, t && t.length); $('#cPro').addEventListener('change', () => fillPro());
+    const ready = () => { $('#cSave').disabled = !$('#cCap').value.trim() || !(t || pick); };
+    $('#cCap').addEventListener('input', ready); ready();
+    $('#cFile').addEventListener('change', async e => { const f = e.target.files[0]; if (!f) return; const label = $('#cPickT'), was = label.textContent; label.textContent = 'Opening';
+      try { if (/^video\//.test(f.type) || /\.(mp4|mov|m4v)$/i.test(f.name)) {
+          if (f.size > 40e6) throw new Error('That video is too large. Please keep it under 40 MB');
+          if (!(await plays(f))) throw new Error('That video won’t play on every phone. On iPhone, set Settings, Camera, Formats to Most Compatible, then record again');
+          const poster = await videoStill(f); pick = {kind: 'video', file: f, poster}; $('#cNow').innerHTML = prev('video', URL.createObjectURL(f), URL.createObjectURL(poster)); }
+        else { const file = await shrink(f, 1600); pick = {kind: 'photo', file}; $('#cNow').innerHTML = prev('photo', URL.createObjectURL(file)); }
+        label.textContent = 'Replace'; ready(); } catch (err) { e.target.value = ''; label.textContent = was; toast(err.message, true); } });
+    $('#cSave').addEventListener('click', e => { const b = e.currentTarget; run(b, async () => { let item = t ? {...t} : {};
+      if (pick) { const id = newId(); item = {kind: pick.kind};
+        if (pick.kind === 'video') { b.textContent = 'Uploading'; item.poster = `media/${id}-poster.jpg`; await upload(item.poster, pick.poster); item.src = `media/${id}.mp4`;
+          await upload(item.src, pick.file, f => { b.textContent = `Uploading ${Math.round(f * 100)}%`; }); }
+        else { item.src = `media/${id}.jpg`; await upload(item.src, pick.file); } }
+      const p = $('#cPro').value; item.caption = $('#cCap').value.trim(); item.product = p;
+      if (p) { item.shade = $('#cSh').value; item.length = $('#cLen').value; } else { delete item.shade; delete item.length; }
+      const list = home.community.slice(); if (t) list.splice(i, 1); list.splice(+$('#cPos').value, 0, item);
+      await saveHome({...home, community: list}); closeDrawer(); }, t ? 'Saved' : 'Added').then(() => { if (b.isConnected) b.textContent = 'Save'; }); });
+    const del = $('#cDel'); del && del.addEventListener('click', e => { if (confirm('Remove this from the home page?')) run(e.currentTarget, async () => {
+      const list = home.community.slice(); list.splice(i, 1); await saveHome({...home, community: list}); closeDrawer(); }, 'Removed'); }); };
+
+  // a shade photo: replaced at the original's size and file type
+  const open = async x => { const orig = await loadImg('/' + x.path), w = orig.naturalWidth, h = orig.naturalHeight, png = x.path.endsWith('.png'); let file = null;
+    drawer(`${x.group}, ${x.name}`, `<div class="imgv"><img id="iNow" src="${imgSrc(x.path, ver)}" alt="" style="aspect-ratio:${w}/${h}"></div>
+      <label class="btn g" style="margin-top:16px;width:100%">Choose photo<input type="file" id="iFile" accept="image/jpeg,image/png,image/webp,image/heic" hidden></label>`,
+      `${ver[x.path] ? '<button class="btn g" id="iRestore">Restore original</button>' : '<span></span>'}<button class="btn" id="iSave" disabled>Save</button>`);
     $('#iFile').addEventListener('change', async e => { const f = e.target.files[0]; if (!f) return;
-      try { if (video) { if (f.type && f.type !== 'video/mp4') throw new Error('Please choose an MP4 video'); if (f.size > 4.4e6) throw new Error('That video is too large. Please keep it under 4 MB');
-          pic = await videoCover(f, w, h); file = f; const v = $('#iNow'); v.src = URL.createObjectURL(f); v.poster = URL.createObjectURL(pic); }
-        else { file = await fitPhoto(f, w, h, png); $('#iNow').src = URL.createObjectURL(file); }
-        $('#iSave').disabled = false; } catch (err) { e.target.value = ''; toast(err.message, true); } });
-    $('#iSave').addEventListener('click', e => run(e.currentTarget, async () => {
-      if (video) await api('image?path=' + encodeURIComponent(x.poster), pic);
-      const r = await api('image?path=' + encodeURIComponent(x.path), video ? new Blob([file], {type: 'video/mp4'}) : file); ver = r.versions; closeDrawer(); draw(); }, video ? 'Video replaced' : 'Photo replaced'));
-    const rs = $('#iRestore'); rs && rs.addEventListener('click', e => { if (confirm('Restore the original?')) run(e.currentTarget, async () => { const r = await api('image-restore', {paths: [x.path, x.poster].filter(Boolean)}); ver = r.versions; closeDrawer(); draw(); }, 'Original restored'); }); };
+      try { file = await fitPhoto(f, w, h, png); $('#iNow').src = URL.createObjectURL(file); $('#iSave').disabled = false; } catch (err) { e.target.value = ''; toast(err.message, true); } });
+    $('#iSave').addEventListener('click', e => run(e.currentTarget, async () => { const r = await api('image?path=' + encodeURIComponent(x.path), file); ver = r.versions; closeDrawer(); draw(); }, 'Photo replaced'));
+    const rs = $('#iRestore'); rs && rs.addEventListener('click', e => { if (confirm('Restore the original?')) run(e.currentTarget, async () => { const r = await api('image-restore', {paths: [x.path]}); ver = r.versions; closeDrawer(); draw(); }, 'Original restored'); }); };
   draw(); };
 
 // ---------- status: which accounts are connected ----------
@@ -557,6 +652,7 @@ const HELP = {
   prices: ['Prices', ['Change a price or fee and select <b>Save</b> in the bar at the bottom', 'Tap a shade under Sold out to stop it being bought. Tap again to restock', 'Select <b>Add code</b> for a discount code and enter the percentage off', 'Choose a sign-up code to show new subscribers'], 'If the free delivery amount changes also update the banner and FAQs in Website then Copy.'],
   copy: ['Copy', ['Choose a page on the left. Menu, footer and pop-ups are under All pages', 'Edit any box. A dot marks each change', 'Select <b>Preview</b> to see the page beside your edits', 'Select <b>Save</b> in the bar at the bottom to publish', 'Select <b>Restore</b> under a box to undo a change'], 'Email wording is edited under Emails.'],
   todo: ['To-do', ['Select <b>New task</b> or + on a column to add one', 'Drag a card to another column to move it', 'Select a card to edit, move or delete it'], 'On a phone, open a card and change its status.'],
+  media: ['Media', ['<b>Banner</b>: pick three, two or one photo, then select a photo to replace it or change its focus', '<b>Community</b>: select <b>+</b> to add a photo or video, with a caption and the hair used', 'To turn a photo into a video, open it, select <b>Replace</b> and choose the video', 'Drag tiles to reorder them, or set <b>Position</b> when one is open', 'Shade photos sit under each product and are cropped to match the original'], 'Videos can be MP4 or MOV, up to 40 MB. On iPhone, set Settings, Camera, Formats to Most Compatible so they play on every phone.'],
   setup: ['Status', ['Each card shows whether an account is connected', 'Select <b>Sync list</b> once to copy existing subscribers to Loops', 'If a card shows Not working, contact the website manager'], 'Keys are held in Vercel by the website manager.'],
 };
 const ACCOUNTS = [
@@ -570,7 +666,7 @@ const help = () => { const cur = HELP[current] ? current : 'overview';
   drawer('Help', `<div class="help"><p class="grp">This page</p>${topic(cur, HELP[cur])}
     <p class="grp">Other pages</p>${Object.entries(HELP).filter(([k]) => k !== cur).map(([k, v]) => topic(k, v)).join('')}
     <p class="grp">Accounts</p>${ACCOUNTS.map(([n, what, link, steps]) => `<details><summary>${n} <span class="hint">${what}</span></summary><ul>${steps.map(x => `<li>${x}</li>`).join('')}</ul><p><a class="link" href="${link}" target="_blank" rel="noopener">Open ${n}</a></p></details>`).join('')}
-    <p class="grp">Need more help</p><p style="margin-top:4px">Contact the website manager for new products, photos, pages or delivery cities.</p></div>`, '', {kind: 'help'});
+    <p class="grp">Need more help</p><p style="margin-top:4px">Contact the website manager for new products, pages or delivery cities.</p></div>`, '', {kind: 'help'});
 };
 
 const VIEWS = {overview, orders, customers, subscribers, emails, todo, reviews, prices, media, copy: copyTab, setup};

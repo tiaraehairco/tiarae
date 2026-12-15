@@ -81,6 +81,9 @@ svg.fill{fill:currentColor;stroke:none}
 .hero-txt .row-btns{justify-content:center}
 .hero-ph{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;max-width:1408px;margin:72px auto 0;padding:0 var(--m)}
 .hp{position:relative;overflow:hidden;background:var(--tint);aspect-ratio:3/4}
+/* the banner can hold two or one photos instead of three, set in the admin panel */
+.hero-ph[data-n="2"]{grid-template-columns:repeat(2,1fr)}.hero-ph[data-n="2"] .hp{aspect-ratio:4/3}
+.hero-ph[data-n="1"]{grid-template-columns:1fr}.hero-ph[data-n="1"] .hp{aspect-ratio:21/9}
 .hp img{transform:scale(1.08);transition:transform 2.2s var(--ease)}
 /* load: copy settles, then the photographs open from below in turn */
 .hx{opacity:0;transform:translateY(18px)}
@@ -301,6 +304,8 @@ legend{font-size:15px;margin-bottom:12px;color:var(--cocoa)}
   .hero p{font-size:16px;margin:20px 0 32px}
   .hero-ph{grid-template-columns:1fr 1.5fr 1fr;gap:6px;margin-top:48px;padding:0;align-items:center}
   .hp{aspect-ratio:2/3}
+  .hero-ph[data-n="2"]{grid-template-columns:1fr 1fr}.hero-ph[data-n="2"] .hp{aspect-ratio:3/4}
+  .hero-ph[data-n="1"] .hp{aspect-ratio:4/3}
   .sec{padding-top:96px}
   .sech{flex-direction:column;align-items:center;text-align:center;gap:20px}
   .sech .sub{margin-left:auto;margin-right:auto}
@@ -351,7 +356,7 @@ legend{font-size:15px;margin-bottom:12px;color:var(--cocoa)}
 .film .ph,.still .ph{border-radius:var(--r)}
 .film,.still{transition:transform .7s var(--ease),opacity 1.1s var(--ease)}
 .film:hover,.still:hover{transform:translateY(-6px)!important}
-.film-cap{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:16px}
+.film-cap{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:16px;min-height:38px}
 .film-cap b{font-size:15px}
 .add{display:inline-flex;align-items:center;gap:8px;height:38px;padding:0 16px;border-radius:19px;border:1px solid var(--taupe);font-size:13px;color:var(--cocoa);white-space:nowrap;transition:background .4s var(--ease),color .4s var(--ease),border-color .4s var(--ease)}
 .add svg{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:1.4;transition:transform .5s var(--ease)}

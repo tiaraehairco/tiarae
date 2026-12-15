@@ -2,6 +2,8 @@
 // photos replaced in the admin panel are served from /api/img; the last known list is kept so pages open with the new photo
 let IMGS = {}; try { IMGS = JSON.parse(localStorage.getItem('tiImg') || '{}'); } catch (e) {}
 const A = n => { const p = `assets/${n}`, v = IMGS[p]; return v ? `/api/img?p=${encodeURIComponent(p)}&v=${v}` : p; };
+// a full path: a site file under assets/, or a home page upload under media/, which is only ever served from the database
+const SRC = p => /^media\//.test(p) ? `/api/img?p=${encodeURIComponent(p)}` : A(String(p).replace(/^assets\//, ''));
 const swapOne = (el, at) => { const m = (el.getAttribute(at) || '').match(/^\/?assets\/(.+)$|[?&]p=assets%2F([^&]+)/); if (!m) return;
   const want = A(m[1] || decodeURIComponent(m[2])); if (el.getAttribute(at) !== want) el.setAttribute(at, want); };
 const swapImgs = () => { document.querySelectorAll('img').forEach(i => swapOne(i, 'src')); document.querySelectorAll('video').forEach(v => { swapOne(v, 'src'); swapOne(v, 'poster'); }); };
@@ -247,7 +249,7 @@ document.addEventListener('click', e => { const b = e.target.closest('.acc-b'); 
 // a soft light follows the pointer over cards
 document.addEventListener('pointermove', e => { const el = e.target.closest && e.target.closest('.glow'); if (!el) return; const r = el.getBoundingClientRect(); el.style.setProperty('--mx', (e.clientX - r.left) + 'px'); el.style.setProperty('--my', (e.clientY - r.top) + 'px'); }, {passive:true});
 
-window.TI = {A, $, $$, P, KEYS, SH, TONE, PRICE, CFG, soldOut, naira, url, imgOf, shadeName, dot, swBtn, stars, STAR, heartSvg, shadeCard, isWished, addToCart, reveal, scrollHooks, show, hide, reduce, store, bindForm,
+window.TI = {A, SRC, $, $$, P, KEYS, SH, TONE, PRICE, CFG, soldOut, naira, url, imgOf, shadeName, dot, swBtn, stars, STAR, heartSvg, shadeCard, isWished, addToCart, reveal, scrollHooks, show, hide, reduce, store, bindForm,
   get cart() { return cart; }, clearCart() { cart = []; store.set('tiCart', cart); renderCart(); }, get lenis() { return lenis; }};
 renderCart();
 const naira0 = n => '₦' + n.toLocaleString('en-GB');

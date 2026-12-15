@@ -8,7 +8,8 @@ const st = {to:'me', ship:'lagos', code:'', pct:0};
 const sub = () => TI.cart.reduce((n, x) => n + PRICE(x.k, x.l) * x.q, 0);
 const off = () => Math.round(sub() * st.pct / 100);
 const fee = () => st.ship === 'lagos' && sub() >= CFG.free ? 0 : CFG.fees[st.ship];
-const ships = () => { st.ship = $('#coState').value; const c = CITIES.find(x => x[0] === st.ship);
+const ships = () => { if (!$('#coState')) return; // gone once the empty-cart message replaces the form
+  st.ship = $('#coState').value; const c = CITIES.find(x => x[0] === st.ship);
   $('#coShip').innerHTML = `<label class="opt on"><span class="rd"></span><div><b>${c[2]} delivery</b><small>${c[3]}</small></div><span>${fee() ? naira(fee()) : 'Free'}</span></label>`; };
 const summary = () => { const c = TI.cart;
   if (!c.length) { $('#co').classList.add('empty-co'); $('#coSum').innerHTML = ''; $('.co-f').innerHTML = `<div class="dr-empty"><h1 class="serif d2">Your cart is empty</h1><p class="muted">Add a few bundles and come back here to check out.</p><a class="btn" href="/shop">Shop the collection</a></div>`; return; }
