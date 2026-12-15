@@ -19,31 +19,43 @@ const SYNTAX = {data: n => `{data.${n}}`, dv: n => `{DATA_VARIABLE:${n}}`, plain
 // stray brackets are dropped first, so Loops only ever sees the details it is given
 const tidy = t => String(t).replace(/\{(?![a-z][a-z ]*\})/gi, '').replace(/(?<!\{[a-z][a-z ]*)\}/gi, '');
 const fill = (text, fn) => tidy(text).replace(/\{([a-z][a-z ]*)\}/gi, (m, f) => fn(f.toLowerCase().replace(/\s+/g, ' ').trim()));
-// paragraphs are separated by a blank line; a single line break starts a new short paragraph
 // layout: the TIARAE banner across the top, then paragraphs split on blank lines, as in the admin panel preview.
 // Single line breaks stay line breaks inside a paragraph (for example the sign-off).
-const LAYOUT = 2; // raise when the layout changes, so every Loops email is republished
-const lmx = (body, fn, basic) => { const ps = String(body).replace(/\r/g, '').split(/\n\s*\n/).map(p => p.split('\n').map(t => t.trim()).filter(Boolean)).filter(p => p.length);
+const LAYOUT = 3; // raise when the layout changes, so every Loops email is republished
+const lmx = (body, fn, basic, banner) => { const ps = String(body).replace(/\r/g, '').split(/\n\s*\n/).map(p => p.split('\n').map(t => t.trim()).filter(Boolean)).filter(p => p.length);
   if (basic) return ps.map(p => `<Paragraph>${p.map(t => fill(esc(t), fn)).join('<Br />')}</Paragraph>`).join('\n<Paragraph><Br /></Paragraph>\n');
   return `<Style bodyColor="#ffffff" backgroundColor="#F4F1EC" bodyXPadding="0" bodyYPadding="0" textBaseColor="#3A2E26" textBaseFontSize="15" textBaseLineHeight="165" textLinkColor="#584738" />
-<Image src="${L.site()}/assets/email/banner.png" alt="TIARAE" width="600" align="center" />
-` + ps.map((p, i) => `<Paragraph paddingLeft="32" paddingRight="32" paddingTop="${i ? 0 : 28}" paddingBottom="${i === ps.length - 1 ? 36 : 14}">${p.map(t => fill(esc(t), fn)).join('<Br />')}</Paragraph>`).join('\n'); };
+${banner ? `<Image src="${banner}" alt="TIARAE" width="600" align="center" />\n` : ''}` + ps.map((p, i) => `<Paragraph paddingLeft="32" paddingRight="32" paddingTop="${i ? 0 : 28}" paddingBottom="${i === ps.length - 1 ? 36 : 14}">${p.map(t => fill(esc(t), fn)).join('<Br />')}</Paragraph>`).join('\n'); };
 const hash = d => L.crypto.createHash('sha256').update(JSON.stringify([LAYOUT, d.subject, d.preview, d.body])).digest('hex').slice(0, 16);
+
+// Loops only shows images stored on its own CDN, so the banner is uploaded there once and its address remembered.
+// If the upload fails, emails go out without the banner rather than not at all.
+const BANNER_V = 1; // raise when assets/email/banner.png changes
+const banner = async () => { const st = await state(); if (st.banner && st.banner.v === BANNER_V) return st.banner.url;
+  try { const r = await fetch(`${L.site()}/assets/email/banner.png`); if (!r.ok) throw new Error('banner ' + r.status);
+    const file = Buffer.from(await r.arrayBuffer());
+    const up = await L.loopsApi('/uploads', 'POST', {contentType: 'image/png', contentLength: file.length});
+    const put = await fetch(up.presignedUrl, {method: 'PUT', headers: {'Content-Type': 'image/png'}, body: file}); // the length is sent automatically
+    if (!put.ok) throw new Error('upload ' + put.status);
+    const done = await L.loopsApi(`/uploads/${up.emailAssetId}/complete`, 'POST');
+    const st2 = await state(); st2.banner = {v: BANNER_V, url: done.finalUrl}; await saveState(st2); return done.finalUrl;
+  } catch (e) { console.error('Banner upload', e.message); return ''; } };
 
 // ---------- transactional emails (automatic and to one customer) ----------
 const writeTx = async (txId, d, syntax) => {
   const dr = await L.loopsApi(`/transactional-emails/${txId}/draft`, 'POST');
   const v = SYNTAX[syntax];
   // if Loops ever refuses the banner layout, the email is saved with plain paragraphs so it still sends
-  const from = await sender(), put = basic => L.loopsApi(`/email-messages/${dr.draftEmailMessageId}`, 'POST', {expectedRevisionId: dr.draftEmailMessageContentRevisionId, ...from,
-    subject: fill(d.subject, f => v(camel(f))), previewText: d.preview || '', emailFormat: 'styled', lmx: lmx(d.body, f => v(camel(f)), basic),
+  const from = await sender(), img = await banner(), put = basic => L.loopsApi(`/email-messages/${dr.draftEmailMessageId}`, 'POST', {expectedRevisionId: dr.draftEmailMessageContentRevisionId, ...from,
+    subject: fill(d.subject, f => v(camel(f))), previewText: d.preview || '', emailFormat: 'styled', lmx: lmx(d.body, f => v(camel(f)), basic, img),
     dataVariablesFallbacks: fields(d.subject + d.body).includes('first name') ? {firstName: 'there'} : {}});
-  await put(false).catch(e => /compile|422|LMX/i.test(e.message) ? put(true) : Promise.reject(e));
+  await put(false).catch(() => put(true));
   await L.loopsApi(`/transactional-emails/${txId}/publish`, 'POST');
   return (await L.loopsApi(`/transactional-emails/${txId}`)).dataVariables || [];
 };
 // creates the Loops email the first time, and republishes it whenever the draft has changed
 const syncTx = async d => {
+  await banner(); // before reading the state, so saving it below keeps the banner address
   const st = await state(); if (st.synced[d.id] === hash(d) && st.ids[d.id]) return st.ids[d.id];
   let id = st.ids[d.id];
   if (!id) { id = (await L.loopsApi('/transactional-emails', 'POST', {name: `TIARAE: ${d.name}`})).id; st.ids[d.id] = id; await saveState(st); }
@@ -88,7 +100,7 @@ const campaign = async (draft, vars, {test, list, when}) => {
   const c = await L.loopsApi('/campaigns', 'POST', {name: `${fill(draft.subject, f => f === 'first name' ? '' : vars[f])} (${new Date().toISOString().slice(0, 10)})`, ...(list ? {mailingListId: list} : {})});
   await L.loopsApi(`/email-messages/${c.emailMessageId}`, 'POST', {expectedRevisionId: c.emailMessageContentRevisionId, ...await sender(),
     subject: fill(draft.subject, f => f === 'first name' ? '{contact.firstName}' : vars[f]), previewText: fill(draft.preview || '', f => vars[f] || ''),
-    emailFormat: 'styled', lmx: lmx(draft.body, put), contactPropertiesFallbacks: {firstName: 'there'}});
+    emailFormat: 'styled', lmx: lmx(draft.body, put, false, await banner()), contactPropertiesFallbacks: {firstName: 'there'}});
   if (test) { await L.loopsApi(`/email-messages/${c.emailMessageId}/preview`, 'POST', {emails: [test], contactProperties: {firstName: 'there'}});
     return {test: true, url: c.url}; }
   const u = await L.loopsApi(`/campaigns/${c.id}`, 'POST', {scheduling: when ? {method: 'schedule', timestamp: when} : {method: 'now'}});
