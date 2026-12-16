@@ -316,6 +316,19 @@ label.f>span:first-child{display:inline-flex;align-items:center}
 label.check{display:flex;align-items:center;gap:8px;font-size:14px;cursor:pointer}label.check input{width:16px;height:16px;accent-color:var(--ink)}
 .pick.wide{display:flex;width:100%}.pick.wide select{width:100%;height:40px;font-size:14px;font-weight:400}
 #themeBtn .sw{width:28px;height:16px}#themeBtn .sw::after{width:12px;height:12px}#themeBtn .sw[aria-checked=true]::after{transform:translateX(12px)}
+/* website editor */
+#view.full{max-width:none}
+body:has(#view.full) main{padding-bottom:28px}
+.ed-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.ed-bar .hint{margin-left:auto}
+.ed-note{display:flex;align-items:center;gap:12px;justify-content:space-between;background:var(--soft);border:1px solid var(--line);border-radius:10px;padding:8px 8px 8px 14px;margin-bottom:12px;font-size:13px;font-weight:500}
+.ed-stage{position:relative;height:max(480px,calc(100vh - 236px));border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--soft)}
+.ed-fit{transform-origin:0 0;width:100%;height:100%}
+.ed-fit iframe{display:block;width:100%;height:100%;border:0;background:#fff}
+.ed-stage.phone .ed-fit{width:390px!important;height:100%!important;transform:none!important;margin:0 auto;box-shadow:0 0 0 1px var(--line),0 12px 40px var(--shadow)}
+.hrow{display:flex;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid var(--line)}.hrow:last-child{border-bottom:0}
+.hrow b{font-weight:500;display:flex;align-items:center;gap:8px}.hrow .act{margin-left:auto;display:flex;gap:6px}
+@media (max-width:860px){.ed-stage{height:max(420px,calc(100vh - 260px))}.ed-bar .hint{margin-left:0;width:100%;order:9}}
 </style>
 </head>
 <body>
@@ -343,7 +356,7 @@ label.check{display:flex;align-items:center;gap:8px;font-size:14px;cursor:pointe
       <a href="#subscribers"><svg class="i" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 6L2 7"/></svg>Subscribers</a>
       <p class="grp">Workspace</p>
       <a href="#todo"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="11" rx="1.5"/><rect x="17" y="4" width="4" height="7" rx="1.5"/></svg>To-do</a>
-      <a href="#copy" data-web><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>Website</a>
+      <a href="#site" data-web><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>Website</a>
       <a href="#setup"><svg class="i" viewBox="0 0 24 24"><path d="M12 22v-5M9 8V2M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8z"/></svg>Status</a>
     </nav>
     <div class="foot">

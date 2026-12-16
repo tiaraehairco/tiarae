@@ -20,17 +20,23 @@ const norm = t => t.replace(/\s+/g, ' ').trim();
 const SEEN = new WeakMap(); // node -> {o: original wording, v: what was written}
 const pick = t => { const a = (COPY[PAGE] || {})[t], b = (COPY.all || {})[t]; return a != null ? a : b != null ? b : t; };
 const skip = el => !el || el.closest('script,style,svg,textarea,#ticker');
-const swapNode = n => { const cur = n.nodeValue, s = SEEN.get(n), o = s && s.v === cur ? s.o : norm(cur); if (!o) return;
+let LIVE = null; // the text being typed in the editor, left as typed
+const swapNode = n => { if (n === LIVE) { const s = SEEN.get(n); if (s) styleNode(n, s.o); return; } const cur = n.nodeValue, s = SEEN.get(n), o = s && s.v === cur ? s.o : norm(cur); if (!o) return;
   const v = pick(o); const next = v === o && !s ? cur : cur.replace(/\S(?:[\s\S]*\S)?/, v.replace(/\$/g, '$$$$')); if (next !== cur) n.nodeValue = next; SEEN.set(n, {o, v: n.nodeValue}); styleNode(n, o); };
-// font size and alignment chosen in the admin panel: COPY._style = {page: {original: {size, align}}}
-const STYLED = new Map(); // element -> its own inline font-size and text-align before any change
+// the look chosen in the admin panel: COPY._style = {page: {original: {size, align, bold, italic, colour, m: {size, align}}}}; m applies on phones
+const PHONE = matchMedia('(max-width:760px)');
+const COLOUR = {ink: 'var(--ink)', cocoa: 'var(--cocoa)', mocha: 'var(--mocha)', taupe: 'var(--taupe)', champ: 'var(--champ)', white: '#fff'};
+const PROPS = ['fontSize', 'textAlign', 'fontWeight', 'fontStyle', 'color'];
+const STYLED = new Map(); // element -> its own inline styles before any change
 const pickSt = o => { const st = COPY._style || {}; return (st[PAGE] || {})[o] || (st.all || {})[o] || null; };
 const blockOf = el => { for (let e = el; e && e !== document.body; e = e.parentElement) if (!/^inline/.test(getComputedStyle(e).display)) return e; return el; };
-const setSt = (el, prop, val) => { if (!STYLED.has(el)) STYLED.set(el, {fontSize: el.style.fontSize, textAlign: el.style.textAlign}); el.style[prop] = val; };
+const setSt = (el, prop, val) => { if (!STYLED.has(el)) STYLED.set(el, Object.fromEntries(PROPS.map(k => [k, el.style[k]]))); el.style[prop] = val; };
 const styleNode = (n, o) => { const st = pickSt(o), el = n.parentElement; if (!st || !el) return;
-  if (st.size) setSt(el, 'fontSize', st.size >= 24 ? `min(${st.size}px, ${st.size / 4}vw)` : st.size + 'px');
-  if (st.align) setSt(blockOf(el), 'textAlign', st.align); };
-const clearSt = () => { STYLED.forEach((was, el) => { el.style.fontSize = was.fontSize; el.style.textAlign = was.textAlign; }); STYLED.clear(); };
+  const m = (PHONE.matches && st.m) || {}, size = m.size || st.size, align = m.align || st.align;
+  if (size) setSt(el, 'fontSize', size >= 24 ? `min(${size}px, ${size / 4}vw)` : size + 'px');
+  if (align) setSt(blockOf(el), 'textAlign', align);
+  if (st.bold) setSt(el, 'fontWeight', '600'); if (st.italic) setSt(el, 'fontStyle', 'italic'); if (COLOUR[st.colour]) setSt(el, 'color', COLOUR[st.colour]); };
+const clearSt = () => { STYLED.forEach((was, el) => PROPS.forEach(k => { el.style[k] = was[k]; })); STYLED.clear(); };
 const swapAttr = el => { const s = SEEN.get(el), cur = el.getAttribute('placeholder'), o = s && s.v === cur ? s.o : norm(cur || ''); if (!o) return;
   const v = pick(o); if (v !== cur) el.setAttribute('placeholder', v); SEEN.set(el, {o, v}); };
 const swapIn = root => { if (root.nodeType === 3) { if (!skip(root.parentElement)) swapNode(root); return; } if (root.nodeType !== 1 || skip(root)) return;
@@ -44,9 +50,32 @@ let watching = false;
 const watchCopy = () => { if (watching) return; watching = true; new MutationObserver(ms => { for (const m of ms) { if (m.type === 'characterData') swapIn(m.target); else m.addedNodes.forEach(swapIn); } })
   .observe(document.body, {childList: true, subtree: true, characterData: true}); };
 if (hasCopy()) { swapAll(); watchCopy(); }
+PHONE.addEventListener('change', () => { if (hasCopy()) swapAll(); });
 const applyCopy = (c, draft) => { if (!c || typeof c !== 'object') return; const was = JSON.stringify(COPY); COPY = c;
   if (!draft) try { localStorage.setItem('tiCopy', JSON.stringify(c)); } catch (e) {}
   if (JSON.stringify(c) !== was) { swapAll(); } if (hasCopy()) watchCopy(); };
+
+// ---------- page sections: moved, hidden or given more or less space in the admin panel's editor ----------
+// LAYOUT = {page: {order: [section], hidden: [section], space: {section: 'less' | 'more'}}}; sections are main's children with data-sec
+let LAYOUT = (() => { try { return JSON.parse(localStorage.getItem('tiLayout')) || {}; } catch (e) { return {}; } })();
+const main = document.getElementById('main');
+let editing = null; // the admin panel's address while its editor is open on this page
+const SEC0 = main ? [...main.children].filter(el => el.dataset.sec) : [];
+const spaceSecs = () => { const sp = (LAYOUT[PAGE] || {}).space || {};
+  SEC0.forEach(el => { el.style.marginTop = ''; el.style.paddingTop = ''; const v = sp[el.dataset.sec]; if (!v) return;
+    const cs = getComputedStyle(el), mt = parseFloat(cs.marginTop) || 0, pt = parseFloat(cs.paddingTop) || 0;
+    if (v === 'less') { if (mt > 0) el.style.marginTop = mt / 2 + 'px'; else if (pt > 0) el.style.paddingTop = pt / 2 + 'px'; }
+    else el.style.marginTop = mt + Math.max(48, (mt || pt) / 2) + 'px'; }); };
+const applyLayout = (l, draft) => { if (!l || typeof l !== 'object') return; LAYOUT = l;
+  if (!draft) try { localStorage.setItem('tiLayout', JSON.stringify(l)); } catch (e) {}
+  if (!SEC0.length) return; const p = LAYOUT[PAGE] || {}, want = p.order || [], hid = p.hidden || [];
+  const order = [...want.map(id => SEC0.find(el => el.dataset.sec === id)).filter(Boolean), ...SEC0.filter(el => !want.includes(el.dataset.sec))];
+  const now = [...main.children].filter(el => el.dataset.sec);
+  if (order.some((el, i) => now[i] !== el)) order.forEach(el => main.appendChild(el));
+  // in the editor a hidden section stays on the page, faded, so it can be shown again
+  SEC0.forEach(el => { const h = hid.includes(el.dataset.sec); el.classList.toggle('ti-hide', h && !editing); el.classList.toggle('ti-off', h && !!editing); }); spaceSecs(); };
+applyLayout(LAYOUT, true);
+let spT; addEventListener('resize', () => { clearTimeout(spT); spT = setTimeout(spaceSecs, 150); });
 
 // ---------- data (prices and counts are placeholders for TIARAE to confirm) ----------
 const SWC = {Black:'#17120f','1B':'#1d1714','4':'#3b2519','27':'#b47b45','30':'#8b5029','33':'#5b2a1c','613':'#e5d1a0','350':'#a6432a',Burgundy:'#56152a'};
@@ -266,8 +295,14 @@ const naira0 = n => '₦' + n.toLocaleString('en-GB');
 let previewing = false;
 const fromAdmin = o => { try { const h = new URL(o).hostname, me = location.hostname.replace(/^www\./, '');
   return o === location.origin || h === 'admin.' + me; } catch (e) { return false; } };
-addEventListener('message', e => { if (!fromAdmin(e.origin) || !e.data || !e.data.tiCopy) return; previewing = true; applyCopy(e.data.tiCopy, true); });
-const applyCfg = c => { if (!c) return; if (!previewing) applyCopy(c.copy || {}); delete c.copy; if (c.images) { IMGS = c.images; try { localStorage.setItem('tiImg', JSON.stringify(IMGS)); } catch (e) {} delete c.images; swapImgs(); } Object.assign(CFG, c);
+// the editor: the panel asks the page to load js/editor.js, which lets wording, looks, photos and sections be changed on the page
+addEventListener('message', e => { const d = e.data; if (!fromAdmin(e.origin) || !d || typeof d !== 'object') return;
+  if (d.tiCopy) { previewing = true; applyCopy(d.tiCopy, true); }
+  if (d.tiLayout) { previewing = true; applyLayout(d.tiLayout, true); }
+  if (d.tiEdit && !editing) { editing = e.origin; TI.edit = {admin: editing, PAGE, norm, origOf: n => { const s = SEEN.get(n); return s && s.v === n.nodeValue ? s.o : norm(n.nodeValue); },
+      track: (n, o) => SEEN.set(n, {o, v: n.nodeValue}), live: n => { LIVE = n; }, styleOf: o => pickSt(o), get copy() { return COPY; }, get layout() { return LAYOUT; }, sections: () => SEC0, swapAll, spaceSecs};
+    applyLayout(LAYOUT, true); swapAll(); watchCopy(); const sc = document.createElement('script'); sc.src = '/js/editor.js'; document.body.appendChild(sc); } });
+const applyCfg = c => { if (!c) return; if (!previewing) { applyCopy(c.copy || {}); applyLayout(c.layout || {}); } delete c.copy; delete c.layout; if (c.images) { IMGS = c.images; try { localStorage.setItem('tiImg', JSON.stringify(IMGS)); } catch (e) {} delete c.images; swapImgs(); } Object.assign(CFG, c);
   for (const k of KEYS) { const v = Object.values(CFG.prices[k] || {}); if (!v.length) continue; const lo = Math.min(...v); P[k].from = lo; P[k].price = (v.length > 1 ? 'From ' : '') + naira0(lo); }
   renderCart(); document.dispatchEvent(new CustomEvent('ti:config')); };
 fetch('/api/config').then(r => r.ok ? r.json() : null).then(applyCfg).catch(() => {});

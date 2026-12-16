@@ -26,6 +26,9 @@ const DEFAULTS = {
   reviewSummary: {rating: '4.8', count: 104},
   todos: [],  // to-do board: [{id, title, note, status, due}]
   copy: {},   // website wording changed in the admin panel: {page: {original: replacement}}
+  layout: {}, // page sections moved, hidden or spaced in the editor: {page: {order, hidden, space}}
+  draft: null, // the editor's unpublished changes: {copy, layout, at}
+  history: [], // published versions, newest first: [{at, copy, layout}]
 };
 const getSettings = async () => {
   const rows = await sql()`select key, value from settings`;

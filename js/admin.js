@@ -58,10 +58,10 @@ const signedIn = () => { $('#login').hidden = true; $('#app').hidden = false; ro
 $('#loginF').addEventListener('submit', async e => { e.preventDefault(); const m = $('#loginMsg'), b = $('button', e.target); m.textContent = ''; b.disabled = true;
   try { await api('login', {password: e.target.password.value}); e.target.reset(); signedIn(); } catch (err) { m.textContent = err.message; } finally { b.disabled = false; } });
 $('#out').addEventListener('click', async () => { await api('logout', {}).catch(() => {}); signedOut(); });
-let current = 'overview';
+let current = 'overview', leave = null; // leave: a page's clean-up, run when moving to another page
 const route = async () => {
   if (dirty && !confirm('Leave without saving your changes?')) { history.replaceState(null, '', '#' + current); return; }
-  setDirty(false); nav++; if (panel) closeDrawer();
+  setDirty(false); nav++; if (panel) closeDrawer(); if (leave) { leave(); leave = null; } view.classList.remove('full');
   const v = VIEWS[location.hash.slice(1)] ? location.hash.slice(1) : 'overview'; current = v;
   $$('aside nav a').forEach(a => a.getAttribute('href') === '#' + v || (a.hasAttribute('data-web') && WEB.some(([k]) => k === v)) ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
   const fresh = view.cloneNode(false); view.replaceWith(fresh); view = fresh; // drops the last page's listeners
@@ -69,7 +69,7 @@ const route = async () => {
   try { await VIEWS[v](); } catch (err) { if (err.stale) return; view.innerHTML = `<div class="head"><div><h1>Something went wrong</h1><p>${esc(err.message)}</p></div></div>`; }
   view.classList.add('in'); };
 addEventListener('hashchange', route);
-const WEB = [['copy', 'Copy'], ['prices', 'Prices'], ['reviews', 'Reviews'], ['media', 'Media']];
+const WEB = [['site', 'Editor'], ['copy', 'Copy'], ['prices', 'Prices'], ['reviews', 'Reviews'], ['media', 'Media']];
 const head = (title, sub, actions, info) => { const web = WEB.some(([k]) => k === current);
   return `<div class="head"><div><h1>${web ? 'Website' : title}${info ? tip(info) : ''}</h1>${sub ? `<p>${sub}</p>` : ''}</div>${actions ? `<div class="act">${actions}</div>` : ''}</div>` +
     (web ? `<nav class="tabs">${WEB.map(([k, n]) => `<a href="#${k}"${k === current ? ' aria-current="page"' : ''}>${n}</a>`).join('')}</nav>` : ''); };
@@ -278,18 +278,99 @@ const prices = async () => { const {settings: s0, catalogue: c} = await api('set
   draw(s0);
 };
 
+// ---------- the website's wording, looks and sections: published, and a draft that stays private until Publish ----------
+const clone = o => JSON.parse(JSON.stringify(o || {}));
+// the same content whatever order its keys were written in, with empty groups left out
+const canon = o => JSON.stringify(o, (k, v) => v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().filter(x => !(v[x] && typeof v[x] === 'object' && !Array.isArray(v[x]) && !Object.keys(v[x]).length)).map(x => [x, v[x]])) : v);
+const same = (a, b) => canon({copy: a.copy || {}, layout: a.layout || {}}) === canon({copy: b.copy || {}, layout: b.layout || {}});
+const siteState = s => { const pub = {copy: s.copy || {}, layout: s.layout || {}}; return {pub, saved: s.draft ? {copy: s.draft.copy || {}, layout: s.draft.layout || {}} : clone(pub)}; };
+const tidy = w => { w.copy = prune(w.copy || {}); w.layout = prune(w.layout || {}); return w; };
+const prune = o => { for (const k of Object.keys(o)) { const v = o[k]; if (v && typeof v === 'object' && !Array.isArray(v)) { prune(v); if (!Object.keys(v).length) delete o[k]; } else if (Array.isArray(v) && !v.length) delete o[k]; } return o; };
+
+// ---------- website editor: the shop itself in the panel, changed by selecting things on the page ----------
+// js/editor.js runs inside the page and sends each change here; this keeps the draft and sends it back to the page.
+const ED_PAGES = [['/', 'Home'], ['/shop', 'Shop'], ['/product?k=amara', 'Amara Curls'], ['/product?k=noa', 'Noa Straight'], ['/product?k=moriah', 'Moriah Wave'], ['/about', 'About'], ['/guide', 'Hair guide'], ['/care', 'Customer care'], ['/checkout', 'Checkout']];
+let edPath = '/', edDevice = 'desktop', edMode = 'edit';
+const site = async () => {
+  const [{settings: s}, imgs] = await Promise.all([api('settings'), api('images').catch(() => null)]);
+  let st = siteState(s), work = clone(st.saved), history = Array.isArray(s.history) ? s.history : [], page = null, showing = null;
+  view.classList.add('full');
+  view.innerHTML = head('Editor', '', '', 'Select wording to change it or its look, a photo to replace it, or a section to move, hide or space it. Save keeps a draft; Publish puts it on the website') + `
+    <div class="ed-bar"><span class="pick"><select id="edPage" aria-label="Page">${ED_PAGES.map(([u, n]) => `<option value="${u}"${u === edPath ? ' selected' : ''}>${n}</option>`).join('')}</select>${caret}</span>
+      <div class="seg" id="edDev">${[['desktop', 'Desktop'], ['phone', 'Phone']].map(([v, n]) => `<button data-v="${v}" aria-pressed="${v === edDevice}">${n}</button>`).join('')}</div>
+      <div class="seg" id="edMode">${[['edit', 'Edit'], ['browse', 'Browse']].map(([v, n]) => `<button data-v="${v}" aria-pressed="${v === edMode}">${n}</button>`).join('')}</div>
+      <span class="hint" id="edState"></span><button class="btn g sm" id="edHist">History</button><button class="btn sm" id="edPub">Publish</button></div>
+    <div class="ed-note" id="edNote" hidden></div>
+    <div class="ed-stage${edDevice === 'phone' ? ' phone' : ''}" id="edStage"><div class="ed-fit" id="edFit"><iframe id="edFrame" src="${SHOP + edPath}" title="Website editor"></iframe></div></div>`;
+  const frame = $('#edFrame'), stage = $('#edStage'), fit = $('#edFit');
+  const post = m => { if (frame.contentWindow) frame.contentWindow.postMessage(m, SHOP); };
+  let sT; const sendState = (v = work) => { clearTimeout(sT); sT = setTimeout(() => { post({tiCopy: v.copy}); post({tiLayout: v.layout}); }, 120); };
+  const state = () => { const live = same(work, st.pub), kept = same(work, st.saved);
+    $('#edState').textContent = live ? 'Published' : kept ? 'Draft not published' : 'Unsaved changes'; $('#edPub').disabled = live; };
+  const save = async () => { tidy(work); await api('settings', {draft: same(work, st.pub) ? null : work}); st.saved = clone(work); setDirty(false); state(); toast('Draft saved'); };
+  const changed = () => { tidy(work); sendState(); state(); if (same(work, st.saved)) setDirty(false); else setDirty(true, save, () => { work = clone(st.saved); sendState(); state(); }); };
+  // the page at desktop width, scaled down to fit when the panel is narrower; on Phone, a phone's width
+  const size = () => { const w = stage.clientWidth, h = stage.clientHeight; if (edDevice === 'phone') { fit.style.cssText = ''; return; }
+    const W = Math.max(w, 1180), k = w / W; fit.style.width = W + 'px'; fit.style.height = h / k + 'px'; fit.style.transform = k < 1 ? `scale(${k})` : ''; };
+  const ro = new ResizeObserver(size); ro.observe(stage); size();
+  const kit = imgs ? mediaKit(imgs, () => { frame.src = SHOP + (page ? page.path : edPath); }) : null;
+  const onMsg = e => { if (e.source !== frame.contentWindow || !e.data || typeof e.data !== 'object') return; const d = e.data;
+    if (d.tiReady) { page = d.tiReady; const opt = ED_PAGES.find(([u]) => u === page.path); if (opt) { edPath = opt[0]; $('#edPage').value = opt[0]; }
+      post({tiMode: showing ? 'browse' : edMode}); post({tiDevice: edDevice}); sendState(showing || work); }
+    if (showing) return;
+    if (d.tiText) { const {sc, o, v} = d.tiText, m = work.copy[sc] = work.copy[sc] || {}; if (v === o) delete m[o]; else m[o] = v; changed(); }
+    if (d.tiStyle) { const {sc, o, st: x} = d.tiStyle, all = work.copy._style = work.copy._style || {}, m = all[sc] = all[sc] || {}; if (x) m[o] = x; else delete m[o]; changed(); }
+    if (d.tiReset) { for (const {sc, o} of d.tiReset) { if (work.copy[sc]) delete work.copy[sc][o]; if (work.copy._style && work.copy._style[sc]) delete work.copy._style[sc][o]; } changed(); }
+    if (d.tiSec && page) { const {id, op, v} = d.tiSec, ids = page.sections.map(x => x.id), L = work.layout[page.page] = work.layout[page.page] || {};
+      const order = [...(L.order || []).filter(x => ids.includes(x)), ...ids.filter(x => !(L.order || []).includes(x))], i = order.indexOf(id);
+      if (op === 'up' && i > 0) [order[i - 1], order[i]] = [order[i], order[i - 1]];
+      if (op === 'down' && i > -1 && i < order.length - 1) [order[i + 1], order[i]] = [order[i], order[i + 1]];
+      L.order = order.join() === ids.join() ? [] : order;
+      if (op === 'hide') L.hidden = [...new Set([...(L.hidden || []), id])]; if (op === 'show') L.hidden = (L.hidden || []).filter(x => x !== id);
+      if (op === 'space') { L.space = L.space || {}; if (v) L.space[id] = v; else delete L.space[id]; }
+      changed(); }
+    if (d.tiImg) { if (!kit) return toast('Photos could not be loaded. Use the Media tab', true);
+      if (d.tiImg.hero != null) return kit.heroSlot(d.tiImg.hero); if (d.tiImg.comm != null) return kit.commItem(d.tiImg.comm);
+      const x = imgs.images.find(i => i.path === d.tiImg.path); if (x) return kit.open(x);
+      toast('This picture is part of the design and cannot be changed here', true); } };
+  addEventListener('message', onMsg);
+  leave = () => { removeEventListener('message', onMsg); ro.disconnect(); clearTimeout(sT); };
+  frame.addEventListener('load', () => { page = null; post({tiEdit: 1}); sendState(showing || work); });
+  $('#edPage').addEventListener('change', e => { edPath = e.target.value; frame.src = SHOP + edPath; });
+  $('#edDev').addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (!b) return; edDevice = b.dataset.v; $$('#edDev button').forEach(x => x.setAttribute('aria-pressed', x === b));
+    stage.classList.toggle('phone', edDevice === 'phone'); size(); post({tiDevice: edDevice}); });
+  $('#edMode').addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (!b || showing) return; edMode = b.dataset.v; $$('#edMode button').forEach(x => x.setAttribute('aria-pressed', x === b)); post({tiMode: edMode}); });
+  // looking at an earlier version: the page shows it, without editing, until Back to your draft
+  const show = (v, label) => { showing = v; post({tiMode: 'browse'}); sendState(v); const n = $('#edNote'); n.hidden = false;
+    n.innerHTML = `<span>Showing ${esc(label)}</span><button class="btn g sm" id="edBack">Back to your draft</button>`;
+    $('#edBack').addEventListener('click', () => { showing = null; n.hidden = true; post({tiMode: edMode}); sendState(); }); };
+  const publish = async (v, btn) => { const r = await api('publish', v); history = r.history; st = {pub: {copy: r.copy, layout: r.layout}, saved: {copy: clone(r.copy), layout: clone(r.layout)}};
+    work = clone(st.saved); setDirty(false); showing = null; $('#edNote').hidden = true; post({tiMode: edMode}); sendState(); state(); };
+  $('#edPub').addEventListener('click', e => { if (!confirm('Publish your changes to the website?')) return; run(e.currentTarget, () => publish(work), 'Published'); });
+  $('#edHist').addEventListener('click', () => { const rows = [...history.map((h, i) => [h, i === 0 && same(h, st.pub) ? 'Live' : '', when(h.at)]), [{copy: {}, layout: {}}, same({}, st.pub) ? 'Live' : '', 'Original website']];
+    drawer('History', `<p class="hint" style="margin-bottom:14px">Each time you publish, that version is kept here (the last 20). Photos and videos are not included: they change as soon as you save them.</p>
+      <div class="picks">${rows.map(([h, tag, name], i) => `<div class="hrow"><b>${esc(name)}${tag ? ` <span class="pill Paid">${tag}</span>` : ''}</b><span class="act"><button class="btn g sm" data-show="${i}">View</button>${tag ? '' : `<button class="btn g sm" data-restore="${i}">Restore</button>`}</span></div>`).join('')}</div>`,
+      same(st.saved, st.pub) && same(work, st.pub) ? '' : '<button class="btn danger" id="edDrop">Discard draft</button>', {kind: 'history'});
+    $$('[data-show]').forEach(b => b.addEventListener('click', () => { const [h, , name] = rows[+b.dataset.show]; show(h, name === 'Original website' ? 'the original website' : `the version published ${name}`); }));
+    $$('[data-restore]').forEach(b => b.addEventListener('click', e => { const [h, , name] = rows[+b.dataset.restore]; if (!confirm(`Put ${name === 'Original website' ? 'the original website' : `the version from ${name}`} back on the website? Your unpublished changes will be replaced.`)) return;
+      run(e.currentTarget, async () => { await publish({copy: h.copy, layout: h.layout}); closeDrawer(); }, 'Restored'); }));
+    const dr = $('#edDrop'); dr && dr.addEventListener('click', e => { if (!confirm('Discard every change that has not been published?')) return;
+      run(e.currentTarget, async () => { await api('settings', {draft: null}); st.saved = clone(st.pub); work = clone(st.pub); setDirty(false); sendState(); state(); closeDrawer(); }, 'Draft discarded'); }); });
+  state(); };
+
 // ---------- website copy ----------
 // /copy.json lists every piece of wording on the site, page by page. Changes are saved as {page: {original: new wording}}.
 let copyPg = 'index';
 const copyTab = async () => { const [{settings: s}, man] = await Promise.all([api('settings'), fetch('/copy.json', {cache: 'no-store'}).then(r => r.json())]);
-  const clone = o => JSON.parse(JSON.stringify(o || {}));
-  let copy = clone(s.copy);
+  let st = siteState(s), copy = clone(st.saved.copy);
   const pages = man.pages, stOf = id => (copy._style || {})[id] || {}, count = id => new Set([...Object.keys(copy[id] || {}), ...Object.keys(stOf(id))]).size;
   const SIZES = [12, 13, 14, 15, 16, 17, 18, 20, 22, 24, 28, 32, 36, 42, 48, 56, 64], ALIGN = [['left', 'Left'], ['center', 'Centre'], ['right', 'Right']];
   const opts = (list, cur) => list.map(([v, n]) => `<option value="${v}"${String(cur) === String(v) ? ' selected' : ''}>${n}</option>`).join('');
   const styleRow = st => `<div class="sty"><label>Font size <select class="input" data-st="size"><option value="">Default</option>${opts(SIZES.map(n => [n, n + 'px']), st.size)}</select></label>
     <label>Alignment <select class="input" data-st="align"><option value="">Default</option>${opts(ALIGN, st.align)}</select></label></div>`;
-  view.innerHTML = head('Copy', '', '<button class="btn g" id="cPrev">Preview</button>', 'Wording across every page of the website') + '<div class="copy"><div class="pages" id="cPages"></div><div class="fields" id="cList"></div></div>';
+  view.innerHTML = head('Copy', '', '<span class="hint" id="cState"></span><button class="btn g" id="cPrev">Preview</button><button class="btn" id="cPub">Publish</button>', 'Every piece of wording as a list. Save keeps a draft; Publish puts it on the website') + '<div class="copy"><div class="pages" id="cPages"></div><div class="fields" id="cList"></div></div>';
+  const state = () => { const v = {copy, layout: st.saved.layout}, live = same(v, st.pub);
+    $('#cState', view).textContent = live ? 'Published' : dirty ? 'Unsaved changes' : 'Draft not published'; $('#cPub', view).disabled = live; };
   const list = $('#cList', view);
   const nav = () => { $('#cPages', view).innerHTML = pages.map(g => [g.id, g.id === 'all' ? 'All pages' : g.name]).map(([id, n]) => `<button data-pg="${id}" aria-current="${id === copyPg}">${esc(n)}${count(id) ? `<span class="n">${count(id)}</span>` : ''}</button>`).join(''); };
   const draw = () => { nav();
@@ -300,9 +381,11 @@ const copyTab = async () => { const [{settings: s}, man] = await Promise.all([ap
           ${styleRow(st)}<div class="was"${ch ? '' : ' hidden'}>Was: ${esc(t)} <button class="link" data-r>Restore</button></div></div>`; }).join('');
       $('#cQ', list).addEventListener('input', e => { const q = e.target.value.toLowerCase(); $$('.fld', list).forEach(f => f.hidden = !(f.dataset.s.includes(q) || $('textarea', f).value.toLowerCase().includes(q))); }); }
     $$('textarea', list).forEach(grow); };
-  const save = async () => { await api('settings', {copy}); s.copy = clone(copy); setDirty(false); toast('Copy saved'); };
-  const changed = () => { setDirty(true, save, () => { copy = clone(s.copy); draw(); sendDraft(copy); }); sendDraft(copy); };
-  draw(); draft = () => copy;
+  const save = async () => { const v = {copy, layout: st.saved.layout}; await api('settings', {draft: same(v, st.pub) ? null : v}); st.saved = clone(v); setDirty(false); state(); toast('Draft saved'); };
+  const changed = () => { setDirty(true, save, () => { copy = clone(st.saved.copy); draw(); sendDraft(copy); state(); }); sendDraft(copy); state(); };
+  draw(); draft = () => copy; state();
+  $('#cPub', view).addEventListener('click', e => { if (!confirm('Publish your changes to the website?')) return;
+    run(e.currentTarget, async () => { const r = await api('publish', {copy, layout: st.saved.layout}); st = {pub: {copy: r.copy, layout: r.layout}, saved: {copy: clone(r.copy), layout: clone(r.layout)}}; copy = clone(r.copy); setDirty(false); draw(); state(); }, 'Published'); });
   $('#cPrev', view).addEventListener('click', () => preview(PREVIEW_PATH[copyPg] || '/'));
   $('#cPages', view).addEventListener('click', e => { const b = e.target.closest('[data-pg]'); if (!b) return; copyPg = b.dataset.pg; draw(); scrollTo({top: 0, behavior: 'smooth'}); if (panel === 'preview' && PREVIEW_PATH[copyPg]) preview(PREVIEW_PATH[copyPg]); });
   list.addEventListener('input', e => { const ta = e.target;
@@ -492,38 +575,12 @@ const HERO_N = [[3, 'Three photos'], [2, 'Two photos'], [1, 'One photo']], HERO_
 const FOCUS = [[20, 'Top'], [45, 'Centre'], [80, 'Bottom']];
 const near = y => FOCUS.reduce((a, f) => Math.abs(f[0] - y) < Math.abs(a[0] - y) ? f : a)[0];
 const opts = (list, v) => list.map(([k, n]) => `<option value="${esc(k)}"${String(k) === String(v) ? ' selected' : ''}>${esc(n)}</option>`).join('');
-const media = async () => { const d = await api('images'); let ver = d.versions, home = d.home; const cat = d.catalogue;
-  const groups = [...new Set(d.images.map(x => x.group))], shut = media.shut || (media.shut = new Set(groups));
-  const saveHome = async next => { const r = await api('home', next); home = r.home; draw(); };
-  const group = (g, n, inner, extra = '', info = '') => `<details class="mg"${shut.has(g) ? '' : ' open'} data-g="${esc(g)}"><summary><svg class="i" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>${esc(g)}${info ? tip(info) : ''}<span class="n">${n}</span></summary>${extra}${inner}</details>`;
-  const tile = x => `<button class="imgt" data-p="${esc(x.path)}"><span class="ph"><img src="${imgSrc(x.path, ver)}" alt="" loading="lazy"></span><span class="nm">${esc(x.name)}${ver[x.path] ? '<i class="dot" title="Replaced"></i>' : ''}</span></button>`;
-  const heroTile = (s, i) => `<button class="imgt" data-hero="${i}"><span class="ph" style="aspect-ratio:${HERO_R[home.hero.n]}"><img src="${mediaSrc(s.src, ver)}" alt="" style="object-position:50% ${+s.y}%"></span><span class="nm">Photo ${i + 1}</span></button>`;
-  const commTile = (t, i) => `<button class="imgt" data-c="${i}" draggable="true"><span class="ph tall"><img src="${mediaSrc(t.kind === 'video' ? t.poster : t.src, ver)}" alt="" loading="lazy">${t.kind === 'video' ? '<i class="play"></i>' : ''}</span><span class="nm">${esc(t.caption)}</span></button>`;
-  const draw = () => { const h = home.hero;
-    view.innerHTML = head('Media', '', '', 'Click a photo or video to change it. Changes go live at once') +
-      group('Banner', h.n, `<div class="imgs hero n${h.n}">${h.slots.slice(0, h.n).map(heroTile).join('')}</div>`,
-        `<div class="mrow"><span class="pick"><select id="hN" aria-label="Layout">${opts(HERO_N, h.n)}</select>${caret}</span></div>`, 'The photos across the top of the home page') +
-      group('Community', home.community.length, `<div class="imgs comm">${home.community.map(commTile).join('')}<button class="imgt add" id="cAdd"><span class="ph tall"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span><span class="nm">Add</span></button></div>`,
-        '', '“You’re in good company” on the home page. Drag to reorder') +
-      groups.map(g => { const xs = d.images.filter(x => x.group === g); return group(g, xs.length, `<div class="imgs">${xs.map(tile).join('')}</div>`); }).join('');
-    $$('details.mg', view).forEach(el => el.addEventListener('toggle', () => el.open ? shut.delete(el.dataset.g) : shut.add(el.dataset.g)));
-    $$('summary .tipi', view).forEach(el => el.addEventListener('click', e => e.preventDefault()));
-    $$('[data-p]', view).forEach(b => b.addEventListener('click', () => open(d.images.find(x => x.path === b.dataset.p))));
-    $$('[data-hero]', view).forEach(b => b.addEventListener('click', () => heroSlot(+b.dataset.hero)));
-    $$('[data-c]', view).forEach(b => b.addEventListener('click', () => commItem(+b.dataset.c)));
-    $('#cAdd').addEventListener('click', () => commItem(-1));
-    $('#hN').addEventListener('change', e => run(null, () => saveHome({...home, hero: {...home.hero, n: +e.target.value}}), 'Layout saved'));
-    // drag a community tile onto another to move it there
-    let from = -1; const tiles = $$('[data-c]', view);
-    tiles.forEach(b => { b.addEventListener('dragstart', e => { from = +b.dataset.c; e.dataTransfer.effectAllowed = 'move'; b.classList.add('drag'); });
-      b.addEventListener('dragend', () => { b.classList.remove('drag'); tiles.forEach(x => x.classList.remove('over')); });
-      b.addEventListener('dragover', e => { if (from < 0) return; e.preventDefault(); tiles.forEach(x => x.classList.toggle('over', x === b)); });
-      b.addEventListener('drop', e => { e.preventDefault(); const to = +b.dataset.c, f = from; from = -1; if (f < 0 || f === to) return;
-        const list = home.community.slice(); list.splice(to, 0, list.splice(f, 1)[0]); run(null, () => saveHome({...home, community: list}), 'Order saved'); }); }); };
-
+// the banner, community and shade photo panels, opened from the Media tab or by selecting a photo in the editor; redraw runs after a change
+const mediaKit = (d, redraw) => { const k = {ver: d.versions, home: d.home}, cat = d.catalogue;
+  k.saveHome = async next => { const r = await api('home', next); k.home = r.home; redraw(); };
   // a banner photo: any photo, with the part to keep in view
-  const heroSlot = i => { const s = home.hero.slots[i], orig = d.original.hero.slots[i], r = HERO_R[home.hero.n]; let file = null;
-    drawer(`Banner, photo ${i + 1}`, `<div class="imgv"><img id="hNow" src="${mediaSrc(s.src, ver)}" alt="" style="aspect-ratio:${r};object-position:50% ${+s.y}%"></div>
+  k.heroSlot = i => { const s = k.home.hero.slots[i], orig = d.original.hero.slots[i], r = HERO_R[k.home.hero.n]; let file = null;
+    drawer(`Banner, photo ${i + 1}`, `<div class="imgv"><img id="hNow" src="${mediaSrc(s.src, k.ver)}" alt="" style="aspect-ratio:${r};object-position:50% ${+s.y}%"></div>
       <label class="btn g" style="margin-top:16px;width:100%">Choose photo<input type="file" id="hFile" accept="image/jpeg,image/png,image/webp,image/heic" hidden></label>
       <label class="f"><span>Focus${tip('The part of the photo kept in view')}</span><select class="input" id="hY">${opts(FOCUS, near(s.y))}</select></label>`,
       `${s.src !== orig.src ? '<button class="btn g" id="hRestore">Restore original</button>' : '<span></span>'}<button class="btn" id="hSave" disabled>Save</button>`);
@@ -531,17 +588,17 @@ const media = async () => { const d = await api('images'); let ver = d.versions,
     $('#hY').addEventListener('change', () => { $('#hNow').style.objectPosition = `50% ${$('#hY').value}%`; ready(); });
     $('#hFile').addEventListener('change', async e => { const f = e.target.files[0]; if (!f) return;
       try { file = await shrink(f, 2400); $('#hNow').src = URL.createObjectURL(file); ready(); } catch (err) { e.target.value = ''; toast(err.message, true); } });
-    const put = slot => { const slots = home.hero.slots.slice(); slots[i] = slot; return saveHome({...home, hero: {...home.hero, slots}}); };
+    const put = slot => { const slots = k.home.hero.slots.slice(); slots[i] = slot; return k.saveHome({...k.home, hero: {...k.home.hero, slots}}); };
     $('#hSave').addEventListener('click', e => { const b = e.currentTarget; run(b, async () => { let src = s.src;
       if (file) { src = `media/${newId()}.jpg`; b.textContent = 'Uploading'; await upload(src, file); }
       await put({src, y: file || +$('#hY').value !== near(s.y) ? +$('#hY').value : s.y}); closeDrawer(); }, 'Banner saved').then(() => { if (b.isConnected) b.textContent = 'Save'; }); });
     const rs = $('#hRestore'); rs && rs.addEventListener('click', e => { if (confirm('Restore the original photo?')) run(e.currentTarget, async () => { await put({...orig}); closeDrawer(); }, 'Original restored'); }); };
 
   // a community photo or video: new, replaced, captioned, linked to a product, moved or removed
-  const commItem = i => { const t = i >= 0 ? home.community[i] : null, n = home.community.length + (t ? 0 : 1); let pick = null;
+  k.commItem = i => { const t = i >= 0 ? k.home.community[i] : null, n = k.home.community.length + (t ? 0 : 1); let pick = null;
     const prev = (kind, src, poster) => kind === 'video' ? `<video src="${src}" poster="${poster}" controls playsinline muted></video>` : kind ? `<img src="${src}" alt="">` : '<div class="none">No photo or video yet</div>';
     const shades = p => cat[p] ? cat[p].shades : [], lens = p => cat[p] ? cat[p].lens : [];
-    drawer(t ? 'Community' : 'Add to community', `<div class="imgv tall" id="cNow">${t ? prev(t.kind, mediaSrc(t.src, ver), t.kind === 'video' ? mediaSrc(t.poster, ver) : '') : prev()}</div>
+    drawer(t ? 'Community' : 'Add to community', `<div class="imgv tall" id="cNow">${t ? prev(t.kind, mediaSrc(t.src, k.ver), t.kind === 'video' ? mediaSrc(t.poster, k.ver) : '') : prev()}</div>
       <label class="btn g" style="margin-top:16px;width:100%"><span id="cPickT">${t ? 'Replace' : 'Choose photo or video'}</span><input type="file" id="cFile" accept="image/jpeg,image/png,image/webp,image/heic,video/mp4,video/quicktime" hidden></label>
       <label class="f"><span>Caption${tip('The style, for example Boho knotless')}</span><input class="input" id="cCap" maxlength="60" value="${esc(t ? t.caption : '')}"></label>
       <div class="fills"><label class="f"><span>Product${tip('Shows an Add to cart button for this hair')}</span><select class="input" id="cPro"><option value="">None</option>${opts(Object.entries(cat).map(([k, c]) => [k, c.name]), t ? t.product : '')}</select></label>
@@ -570,20 +627,49 @@ const media = async () => { const d = await api('images'); let ver = d.versions,
         else { item.src = `media/${id}.jpg`; await upload(item.src, pick.file); } }
       const p = $('#cPro').value; item.caption = $('#cCap').value.trim(); item.product = p;
       if (p) { item.shade = $('#cSh').value; item.length = $('#cLen').value; } else { delete item.shade; delete item.length; }
-      const list = home.community.slice(); if (t) list.splice(i, 1); list.splice(+$('#cPos').value, 0, item);
-      await saveHome({...home, community: list}); closeDrawer(); }, t ? 'Saved' : 'Added').then(() => { if (b.isConnected) b.textContent = 'Save'; }); });
+      const list = k.home.community.slice(); if (t) list.splice(i, 1); list.splice(+$('#cPos').value, 0, item);
+      await k.saveHome({...k.home, community: list}); closeDrawer(); }, t ? 'Saved' : 'Added').then(() => { if (b.isConnected) b.textContent = 'Save'; }); });
     const del = $('#cDel'); del && del.addEventListener('click', e => { if (confirm('Remove this from the home page?')) run(e.currentTarget, async () => {
-      const list = home.community.slice(); list.splice(i, 1); await saveHome({...home, community: list}); closeDrawer(); }, 'Removed'); }); };
+      const list = k.home.community.slice(); list.splice(i, 1); await k.saveHome({...k.home, community: list}); closeDrawer(); }, 'Removed'); }); };
 
   // a shade photo: replaced at the original's size and file type
-  const open = async x => { const orig = await loadImg('/' + x.path), w = orig.naturalWidth, h = orig.naturalHeight, png = x.path.endsWith('.png'); let file = null;
-    drawer(`${x.group}, ${x.name}`, `<div class="imgv"><img id="iNow" src="${imgSrc(x.path, ver)}" alt="" style="aspect-ratio:${w}/${h}"></div>
+  k.open = async x => { const orig = await loadImg('/' + x.path), w = orig.naturalWidth, h = orig.naturalHeight, png = x.path.endsWith('.png'); let file = null;
+    drawer(`${x.group}, ${x.name}`, `<div class="imgv"><img id="iNow" src="${imgSrc(x.path, k.ver)}" alt="" style="aspect-ratio:${w}/${h}"></div>
       <label class="btn g" style="margin-top:16px;width:100%">Choose photo<input type="file" id="iFile" accept="image/jpeg,image/png,image/webp,image/heic" hidden></label>`,
-      `${ver[x.path] ? '<button class="btn g" id="iRestore">Restore original</button>' : '<span></span>'}<button class="btn" id="iSave" disabled>Save</button>`);
+      `${k.ver[x.path] ? '<button class="btn g" id="iRestore">Restore original</button>' : '<span></span>'}<button class="btn" id="iSave" disabled>Save</button>`);
     $('#iFile').addEventListener('change', async e => { const f = e.target.files[0]; if (!f) return;
       try { file = await fitPhoto(f, w, h, png); $('#iNow').src = URL.createObjectURL(file); $('#iSave').disabled = false; } catch (err) { e.target.value = ''; toast(err.message, true); } });
-    $('#iSave').addEventListener('click', e => run(e.currentTarget, async () => { const r = await api('image?path=' + encodeURIComponent(x.path), file); ver = r.versions; closeDrawer(); draw(); }, 'Photo replaced'));
-    const rs = $('#iRestore'); rs && rs.addEventListener('click', e => { if (confirm('Restore the original?')) run(e.currentTarget, async () => { const r = await api('image-restore', {paths: [x.path]}); ver = r.versions; closeDrawer(); draw(); }, 'Original restored'); }); };
+    $('#iSave').addEventListener('click', e => run(e.currentTarget, async () => { const r = await api('image?path=' + encodeURIComponent(x.path), file); k.ver = r.versions; closeDrawer(); redraw(); }, 'Photo replaced'));
+    const rs = $('#iRestore'); rs && rs.addEventListener('click', e => { if (confirm('Restore the original?')) run(e.currentTarget, async () => { const r = await api('image-restore', {paths: [x.path]}); k.ver = r.versions; closeDrawer(); redraw(); }, 'Original restored'); }); };
+  return k; };
+const media = async () => { const d = await api('images'), k = mediaKit(d, () => draw());
+  const groups = [...new Set(d.images.map(x => x.group))], shut = media.shut || (media.shut = new Set(groups));
+  const group = (g, n, inner, extra = '', info = '') => `<details class="mg"${shut.has(g) ? '' : ' open'} data-g="${esc(g)}"><summary><svg class="i" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>${esc(g)}${info ? tip(info) : ''}<span class="n">${n}</span></summary>${extra}${inner}</details>`;
+  const tile = x => `<button class="imgt" data-p="${esc(x.path)}"><span class="ph"><img src="${imgSrc(x.path, k.ver)}" alt="" loading="lazy"></span><span class="nm">${esc(x.name)}${k.ver[x.path] ? '<i class="dot" title="Replaced"></i>' : ''}</span></button>`;
+  const heroTile = (s, i) => `<button class="imgt" data-hero="${i}"><span class="ph" style="aspect-ratio:${HERO_R[k.home.hero.n]}"><img src="${mediaSrc(s.src, k.ver)}" alt="" style="object-position:50% ${+s.y}%"></span><span class="nm">Photo ${i + 1}</span></button>`;
+  const commTile = (t, i) => `<button class="imgt" data-c="${i}" draggable="true"><span class="ph tall"><img src="${mediaSrc(t.kind === 'video' ? t.poster : t.src, k.ver)}" alt="" loading="lazy">${t.kind === 'video' ? '<i class="play"></i>' : ''}</span><span class="nm">${esc(t.caption)}</span></button>`;
+  const draw = () => { const h = k.home.hero;
+    view.innerHTML = head('Media', '', '', 'Click a photo or video to change it. Changes go live at once') +
+      group('Banner', h.n, `<div class="imgs hero n${h.n}">${h.slots.slice(0, h.n).map(heroTile).join('')}</div>`,
+        `<div class="mrow"><span class="pick"><select id="hN" aria-label="Layout">${opts(HERO_N, h.n)}</select>${caret}</span></div>`, 'The photos across the top of the home page') +
+      group('Community', k.home.community.length, `<div class="imgs comm">${k.home.community.map(commTile).join('')}<button class="imgt add" id="cAdd"><span class="ph tall"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span><span class="nm">Add</span></button></div>`,
+        '', '“You’re in good company” on the home page. Drag to reorder') +
+      groups.map(g => { const xs = d.images.filter(x => x.group === g); return group(g, xs.length, `<div class="imgs">${xs.map(tile).join('')}</div>`); }).join('');
+    $$('details.mg', view).forEach(el => el.addEventListener('toggle', () => el.open ? shut.delete(el.dataset.g) : shut.add(el.dataset.g)));
+    $$('summary .tipi', view).forEach(el => el.addEventListener('click', e => e.preventDefault()));
+    $$('[data-p]', view).forEach(b => b.addEventListener('click', () => k.open(d.images.find(x => x.path === b.dataset.p))));
+    $$('[data-hero]', view).forEach(b => b.addEventListener('click', () => k.heroSlot(+b.dataset.hero)));
+    $$('[data-c]', view).forEach(b => b.addEventListener('click', () => k.commItem(+b.dataset.c)));
+    $('#cAdd').addEventListener('click', () => k.commItem(-1));
+    $('#hN').addEventListener('change', e => run(null, () => k.saveHome({...k.home, hero: {...k.home.hero, n: +e.target.value}}), 'Layout saved'));
+    // drag a community tile onto another to move it there
+    let from = -1; const tiles = $$('[data-c]', view);
+    tiles.forEach(b => { b.addEventListener('dragstart', e => { from = +b.dataset.c; e.dataTransfer.effectAllowed = 'move'; b.classList.add('drag'); });
+      b.addEventListener('dragend', () => { b.classList.remove('drag'); tiles.forEach(x => x.classList.remove('over')); });
+      b.addEventListener('dragover', e => { if (from < 0) return; e.preventDefault(); tiles.forEach(x => x.classList.toggle('over', x === b)); });
+      b.addEventListener('drop', e => { e.preventDefault(); const to = +b.dataset.c, f = from; from = -1; if (f < 0 || f === to) return;
+        const list = k.home.community.slice(); list.splice(to, 0, list.splice(f, 1)[0]); run(null, () => k.saveHome({...k.home, community: list}), 'Order saved'); }); }); };
+
   draw(); };
 
 // ---------- status: which accounts are connected ----------
@@ -661,7 +747,8 @@ const HELP = {
   subscribers: ['Subscribers', ['Everyone on the mailing list with where they signed up', 'Export downloads everyone still subscribed', 'Send newsletters from <b>Emails</b>']],
   reviews: ['Reviews', ['Select <b>Add review</b> and fill in the review, name, place and stars', 'Select a review to edit or delete it', 'Use the switch to hide a review without deleting it', 'Headline sets the rating and count beside the stars'], 'Only add reviews customers have genuinely given.'],
   prices: ['Prices', ['Change a price or fee and select <b>Save</b> in the bar at the bottom', 'Tap a shade under Sold out to stop it being bought. Tap again to restock', 'Select <b>Add code</b> for a discount code and enter the percentage off', 'Choose a sign-up code to show new subscribers'], 'If the free delivery amount changes also update the banner and FAQs in Website then Copy.'],
-  copy: ['Copy', ['Choose a page on the left. Menu, footer and pop-ups are under All pages', 'Edit any box. A dot marks each change', 'Select <b>Preview</b> to see the page beside your edits', 'Select <b>Save</b> in the bar at the bottom to publish', 'Select <b>Restore</b> under a box to undo a change'], 'Email wording is edited under Emails.'],
+  site: ['Editor', ['Choose a page at the top. The website opens below it', 'Select any wording and type to change it. The toolbar above it sets the size, alignment, bold, italic and colour', 'Select <b>Phone</b> to see the page at a phone’s width. Size and alignment chosen there apply to phones only', 'Select a photo or video to replace it. Photos and videos change on the website as soon as you save them', 'Point at a section to move it up or down, hide it, or give it more or less space above', 'Select <b>Browse</b> to click links and open pop-ups, then <b>Edit</b> to change what they show', 'Select <b>Save</b> in the bar at the bottom to keep a draft. Only you can see it', 'Select <b>Publish</b> to put your changes on the website', '<b>History</b> shows each published version. View one, or Restore it to put it back'], 'The reset button on the toolbar puts the wording and its look back to the original.'],
+  copy: ['Copy', ['Every piece of wording as a list, for searching. The Editor tab changes the same wording on the page', 'Choose a page on the left. Menu, footer and pop-ups are under All pages', 'Edit any box. A dot marks each change', 'Select <b>Preview</b> to see the page beside your edits', 'Select <b>Save</b> in the bar at the bottom to keep a draft, then <b>Publish</b> to put it on the website'], 'Wording that appears in more than one place changes everywhere it appears.'],
   todo: ['To-do', ['Select <b>New task</b> or + on a column to add one', 'Drag a card to another column to move it', 'Select a card to edit, move or delete it'], 'On a phone, open a card and change its status.'],
   media: ['Media', ['<b>Banner</b>: pick three, two or one photo, then select a photo to replace it or change its focus', '<b>Community</b>: select <b>+</b> to add a photo or video, with a caption and the hair used', 'To turn a photo into a video, open it, select <b>Replace</b> and choose the video', 'Drag tiles to reorder them, or set <b>Position</b> when one is open', 'Shade photos sit under each product and are cropped to match the original'], 'Videos can be MP4 or MOV, up to 40 MB. On iPhone, set Settings, Camera, Formats to Most Compatible so they play on every phone.'],
   setup: ['Status', ['Each card shows whether an account is connected', 'Select <b>Sync list</b> once to copy existing subscribers to Loops', 'If a card shows Not working, contact the website manager'], 'Keys are held in Vercel by the website manager.'],
@@ -680,6 +767,6 @@ const help = () => { const cur = HELP[current] ? current : 'overview';
     <p class="grp">Need more help</p><p style="margin-top:4px">Contact the website manager for new products, pages or delivery cities.</p></div>`, '', {kind: 'help'});
 };
 
-const VIEWS = {overview, orders, customers, subscribers, emails, todo, reviews, prices, media, copy: copyTab, setup};
+const VIEWS = {overview, orders, customers, subscribers, emails, todo, reviews, prices, media, site, copy: copyTab, setup};
 fetch('/api/admin/summary').then(r => r.ok ? signedIn() : signedOut()).catch(signedOut);
 })();

@@ -47,20 +47,36 @@ const settle = async reference => {
 
 // website wording from the admin panel: plain text only, {page: {original: replacement}}
 const COPY_SIZES = [12, 13, 14, 15, 16, 17, 18, 20, 22, 24, 28, 32, 36, 42, 48, 56, 64], COPY_ALIGN = ['left', 'center', 'right'];
-const cleanCopy = c => { const out = {}; for (const [pg, m] of Object.entries(c && typeof c === 'object' ? c : {})) { if (!/^[a-z]{2,12}$/.test(pg) || !m || typeof m !== 'object') continue;
+const COPY_COLOURS = ['ink', 'cocoa', 'mocha', 'taupe', 'champ', 'white'];
+const PAGE_ID = /^[a-z]{2,12}$/, SEC_ID = /^[a-z0-9-]{1,40}$/;
+// one piece of wording's look: size and alignment (with a phone-only size and alignment under m), bold, italic and colour
+const cleanStyle = v => { const x = {}; if (!v || typeof v !== 'object') return x;
+  if (COPY_SIZES.includes(+v.size)) x.size = +v.size; if (COPY_ALIGN.includes(v.align)) x.align = v.align;
+  if (v.bold === true) x.bold = true; if (v.italic === true) x.italic = true; if (COPY_COLOURS.includes(v.colour)) x.colour = v.colour;
+  if (v.m && typeof v.m === 'object') { const m = {}; if (COPY_SIZES.includes(+v.m.size)) m.size = +v.m.size; if (COPY_ALIGN.includes(v.m.align)) m.align = v.m.align; if (Object.keys(m).length) x.m = m; }
+  return x; };
+const cleanCopy = c => { const out = {}; for (const [pg, m] of Object.entries(c && typeof c === 'object' ? c : {})) { if (!PAGE_ID.test(pg) || !m || typeof m !== 'object') continue;
   for (const [o, v] of Object.entries(m)) { if (typeof v !== 'string' || o.length > 2000 || v.length > 2000 || v === o) continue; (out[pg] = out[pg] || {})[o] = v.replace(/\s+/g, ' ').trim(); } }
-  // _style: {page: {original: {size, align}}}, the font size (px) and alignment chosen for a piece of wording
+  // _style: {page: {original: style}}, the look chosen for a piece of wording
   const st = c && c._style && typeof c._style === 'object' ? c._style : {};
-  for (const [pg, m] of Object.entries(st)) { if (!/^[a-z]{2,12}$/.test(pg) || !m || typeof m !== 'object') continue;
-    for (const [o, v] of Object.entries(m)) { if (o.length > 2000 || !v || typeof v !== 'object') continue; const x = {};
-      if (COPY_SIZES.includes(+v.size)) x.size = +v.size; if (COPY_ALIGN.includes(v.align)) x.align = v.align;
+  for (const [pg, m] of Object.entries(st)) { if (!PAGE_ID.test(pg) || !m || typeof m !== 'object') continue;
+    for (const [o, v] of Object.entries(m)) { if (o.length > 2000) continue; const x = cleanStyle(v);
       if (Object.keys(x).length) ((out._style = out._style || {})[pg] = out._style[pg] || {})[o] = x; } }
   return out; };
+// page sections from the editor: {page: {order: [section], hidden: [section], space: {section: 'less' | 'more'}}}
+const cleanLayout = l => { const out = {}; for (const [pg, v] of Object.entries(l && typeof l === 'object' ? l : {})) { if (!PAGE_ID.test(pg) || !v || typeof v !== 'object') continue;
+  const ids = a => [...new Set((Array.isArray(a) ? a : []).filter(x => typeof x === 'string' && SEC_ID.test(x)))].slice(0, 40), x = {};
+  const order = ids(v.order), hidden = ids(v.hidden), space = {};
+  for (const [k, s] of Object.entries(v.space && typeof v.space === 'object' ? v.space : {})) if (SEC_ID.test(k) && ['less', 'more'].includes(s)) space[k] = s;
+  if (order.length) x.order = order; if (hidden.length) x.hidden = hidden; if (Object.keys(space).length) x.space = space;
+  if (Object.keys(x).length) out[pg] = x; } return out; };
+// the editor's unpublished work, kept so it survives closing the panel
+const cleanDraft = d => d && typeof d === 'object' ? {copy: cleanCopy(d.copy), layout: cleanLayout(d.layout), at: new Date().toISOString()} : null;
 
 const routes = {
   // ---------- storefront ----------
   'GET health': async () => ({commit: (process.env.VERCEL_GIT_COMMIT_SHA || 'local').slice(0, 7), env: Object.fromEntries(['DATABASE_URL', 'ADMIN_PASSWORD', 'SESSION_SECRET', 'PAYSTACK_SECRET_KEY', 'LOOPS_API_KEY'].map(k => [k, !!process.env[k]]))}),
-  'GET config': async () => { const s = await L.getSettings(); return {prices: s.prices, free: s.free, fees: s.fees, soldOut: s.soldOut, copy: s.copy, images: await IM.versions().catch(() => ({})), home: H.read(s)}; },
+  'GET config': async () => { const s = await L.getSettings(); return {prices: s.prices, free: s.free, fees: s.fees, soldOut: s.soldOut, copy: s.copy, layout: s.layout || {}, images: await IM.versions().catch(() => ({})), home: H.read(s)}; },
   'GET img': (req, res) => IM.serve(req, res),
   'GET admin/images': async () => ({images: IM.LIST, versions: await IM.versions(), home: await H.get(), original: H.DEFAULT, catalogue: L.CATALOGUE}),
   'POST admin/media-part': async (req, res, body, raw) => IM.part(clean(req.query.path, 80), Math.round(+req.query.at || 0), Math.round(+req.query.total || 0), raw),
@@ -284,10 +300,17 @@ const routes = {
     return {done: from + rows.length, total: n}; },
 
   'GET admin/settings': async () => ({settings: await L.getSettings(), catalogue: L.CATALOGUE}),
-  'POST admin/settings': async (req, res, body) => { const allowed = ['prices', 'free', 'fees', 'soldOut', 'discounts', 'welcomeCode', 'reviewSummary', 'copy', 'todos'];
+  'POST admin/settings': async (req, res, body) => { const allowed = ['prices', 'free', 'fees', 'soldOut', 'discounts', 'welcomeCode', 'reviewSummary', 'copy', 'layout', 'draft', 'todos'];
     if ('copy' in body) body.copy = cleanCopy(body.copy);
+    if ('layout' in body) body.layout = cleanLayout(body.layout);
+    if ('draft' in body) body.draft = cleanDraft(body.draft);
     if ('todos' in body) body.todos = (Array.isArray(body.todos) ? body.todos : []).slice(0, 500).map(t => ({id: String(t.id || '').slice(0, 40), title: String(t.title || '').slice(0, 200), note: String(t.note || '').slice(0, 4000), status: ['Planning', 'In progress', 'Completed'].includes(t.status) ? t.status : 'Planning', due: /^\d{4}-\d{2}-\d{2}$/.test(t.due || '') ? t.due : ''})).filter(t => t.id && t.title);
     for (const k of allowed) if (k in body) await L.setSetting(k, body[k]); return {ok: true}; },
+  // the editor's Publish: the wording, looks and sections go live, and the version is kept in the history (the last 20)
+  'POST admin/publish': async (req, res, body) => { const copy = cleanCopy(body.copy), layout = cleanLayout(body.layout), s = await L.getSettings();
+    const history = [{at: new Date().toISOString(), copy, layout}, ...(Array.isArray(s.history) ? s.history : [])].slice(0, 20);
+    await L.setSetting('copy', copy); await L.setSetting('layout', layout); await L.setSetting('history', history); await L.setSetting('draft', null);
+    return {copy, layout, history}; },
 };
 
 module.exports = async (req, res) => {
