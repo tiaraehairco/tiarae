@@ -308,7 +308,7 @@ const site = async () => {
     <div class="ed-bar"><span class="pick"><select id="edPage" aria-label="Page">${ED_PAGES.map(([u, n]) => `<option value="${u}"${u === edPath ? ' selected' : ''}>${n}</option>`).join('')}</select>${caret}</span>
       <div class="seg" id="edDev">${[['desktop', 'Desktop'], ['phone', 'Phone']].map(([v, n]) => `<button data-v="${v}" aria-pressed="${v === edDevice}">${n}</button>`).join('')}</div>
       <div class="seg" id="edMode">${[['edit', 'Edit'], ['browse', 'Browse']].map(([v, n]) => `<button data-v="${v}" aria-pressed="${v === edMode}">${n}</button>`).join('')}</div>
-      <span class="hint" id="edState"></span><button class="btn g sm" id="edPrev" aria-pressed="false">Preview</button><button class="btn g sm" id="edHist">History</button><button class="btn sm" id="edPub">Publish</button></div>
+      <span class="hint" id="edState"></span><button class="btn pv sm" id="edPrev" aria-pressed="false">Preview</button><button class="btn g sm" id="edHist">History</button><button class="btn go sm" id="edPub">Publish</button></div>
     <div class="ed-note" id="edNote" hidden></div>
     <div class="ed-stage${edDevice === 'phone' ? ' phone' : ''}" id="edStage"><div class="ed-fit" id="edFit"><iframe id="edFrame" src="${SHOP + edPath}" title="Website editor"></iframe></div></div>`;
   const frame = $('#edFrame'), stage = $('#edStage'), fit = $('#edFit');
@@ -357,7 +357,7 @@ const site = async () => {
     work = clone(st.saved); setDirty(false); endPreview(); state(); };
   // Preview: the draft exactly as visitors will see it, with nothing to edit, inside the panel
   const preview = () => { if (showing && showing !== work) return; showing = work; post({tiMode: 'browse'}); sendState(); const n = $('#edNote'); n.hidden = false; $('#edPrev').setAttribute('aria-pressed', 'true');
-    n.innerHTML = `<span>Preview of your changes. Nothing is live yet</span><span class="act"><button class="btn g sm" id="edBack">Back to editing</button><button class="btn sm" id="edPub2">Publish</button></span>`;
+    n.innerHTML = `<span>Preview of your changes. Nothing is live yet</span><span class="act"><button class="btn g sm" id="edBack">Back to editing</button><button class="btn go sm" id="edPub2">Publish</button></span>`;
     $('#edBack').addEventListener('click', endPreview); $('#edPub2').addEventListener('click', e => askPublish(e.currentTarget)); };
   const endPreview = () => { showing = null; $('#edNote').hidden = true; $('#edPrev').setAttribute('aria-pressed', 'false'); post({tiMode: edMode}); sendState(); };
   const askPublish = async btn => { const a = await sure({body: `<p>${LIVE}</p><p class="hint">Select Preview to see them first.</p>`, preview: true});
@@ -385,7 +385,7 @@ const copyTab = async () => { const [{settings: s}, man] = await Promise.all([ap
   const opts = (list, cur) => list.map(([v, n]) => `<option value="${v}"${String(cur) === String(v) ? ' selected' : ''}>${n}</option>`).join('');
   const styleRow = st => `<div class="sty"><label>Font size <select class="input" data-st="size"><option value="">Default</option>${opts(SIZES.map(n => [n, n + 'px']), st.size)}</select></label>
     <label>Alignment <select class="input" data-st="align"><option value="">Default</option>${opts(ALIGN, st.align)}</select></label></div>`;
-  view.innerHTML = head('Copy', '', '<span class="hint" id="cState"></span><button class="btn g" id="cPrev">Preview</button><button class="btn" id="cPub">Publish</button>', 'Every piece of wording as a list. Save keeps a draft; Publish puts it on the website') + '<div class="copy"><div class="pages" id="cPages"></div><div class="fields" id="cList"></div></div>';
+  view.innerHTML = head('Copy', '', '<span class="hint" id="cState"></span><button class="btn pv" id="cPrev">Preview</button><button class="btn go" id="cPub">Publish</button>', 'Every piece of wording as a list. Save keeps a draft; Publish puts it on the website') + '<div class="copy"><div class="pages" id="cPages"></div><div class="fields" id="cList"></div></div>';
   const state = () => { const v = {copy, layout: st.saved.layout}, live = same(v, st.pub);
     $('#cState', view).textContent = live ? 'Published' : dirty ? 'Unsaved changes' : 'Draft not published'; $('#cPub', view).disabled = live; };
   const list = $('#cList', view);

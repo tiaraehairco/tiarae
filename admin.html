@@ -22,6 +22,8 @@ svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.75;str
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:36px;padding:0 14px;border-radius:var(--r);background:var(--ink);color:var(--on);font-weight:500;white-space:nowrap;transition:background .15s,transform .1s,opacity .15s}
 .btn:hover{background:var(--btnh)}.btn:active{transform:scale(.98)}.btn:disabled{opacity:.5;cursor:default}
 .btn.g{background:var(--bg);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line)}.btn.g:hover{background:var(--soft)}
+.btn.go{background:#15803d;color:#fff;box-shadow:none}.btn.go:hover{background:#166534}
+.btn.pv{background:#d4620c;color:#fff;box-shadow:none}.btn.pv:hover{background:#b8540a}
 .btn.sm{height:30px;padding:0 10px;font-size:13px}
 .btn.danger{background:var(--bg);color:var(--bad);box-shadow:inset 0 0 0 1px var(--line)}.btn.danger:hover{background:var(--dangerh)}
 .input{width:100%;height:38px;background:var(--bg);border:1px solid var(--inb);border-radius:var(--r);padding:0 12px;outline:none;transition:border-color .15s,box-shadow .15s}
@@ -321,7 +323,7 @@ label.check{display:flex;align-items:center;gap:8px;font-size:14px;cursor:pointe
 .sure::backdrop{background:var(--scrim)}
 .sure h2{font-size:17px;font-weight:600;margin-bottom:10px}.sure p{color:var(--text2);font-size:14px}.sure p+p{margin-top:8px}.sure p.hint{color:var(--sub);font-size:13px}
 .sure-f{display:flex;gap:8px;margin-top:22px}.sure-f #sureP{margin-right:auto}
-#edPrev[aria-pressed=true]{background:var(--ink);color:var(--on);box-shadow:none}
+#edPrev[aria-pressed=true]{background:#b8540a;box-shadow:inset 0 1px 3px rgba(0,0,0,.25)}
 .ed-note .act{display:flex;gap:6px}
 /* website editor */
 #view.full{max-width:none}
@@ -380,7 +382,7 @@ body:has(#view.full) main{padding-bottom:28px}
 <section class="drawer" id="drawer" aria-hidden="true"><div class="dh"><h2 id="dTitle"></h2><div class="tools2" id="dTools"></div><button class="x" id="dClose" aria-label="Close"><svg class="i" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div><div class="db" id="dBody"></div><div class="df" id="dFoot"></div></section>
 <div class="savebar" id="savebar"><span id="sbText">Unsaved changes</span><button class="btn g sm" id="sbDiscard">Discard</button><button class="btn sm" id="sbSave">Save</button></div>
 <dialog class="sure" id="sure" aria-labelledby="sureT"><h2 id="sureT">Are you sure?</h2><div id="sureB"></div>
-  <div class="sure-f"><button class="btn g" id="sureP">Preview</button><button class="btn g" id="sureN">Cancel</button><button class="btn" id="sureY">Publish</button></div></dialog>
+  <div class="sure-f"><button class="btn pv" id="sureP">Preview</button><button class="btn g" id="sureN">Cancel</button><button class="btn go" id="sureY">Publish</button></div></dialog>
 <div class="toast" id="toast" role="status"></div>
 
 <script src="/js/admin.js"></script>
