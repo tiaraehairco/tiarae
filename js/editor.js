@@ -29,7 +29,7 @@ css.textContent = `body.ti-editing [data-ti-h]{outline:1.5px dashed rgba(37,99,2
 body.ti-editing [data-ti-s]{outline:2px solid #2563eb!important;outline-offset:3px;cursor:text}
 body.ti-editing [data-ti-i]{outline:2px dashed #2563eb;outline-offset:-2px;cursor:pointer}
 body.ti-editing [data-ti-sec]{box-shadow:inset 0 0 0 2px rgba(37,99,235,.28)}
-.ti-off{opacity:.35;filter:grayscale(.6)}
+.ti-editing .ti-off{opacity:.35;filter:grayscale(.6)}body:not(.ti-editing) .ti-off{display:none!important}
 body.ti-editing [contenteditable]{caret-color:#2563eb}
 body.ti-editing a,body.ti-editing button{cursor:default}`;
 document.head.appendChild(css);

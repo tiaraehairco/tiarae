@@ -23,6 +23,15 @@ let view = $('#view');
 let tt; const toast = (msg, bad) => { if (!msg) return; const t = $('#toast'); t.textContent = msg; t.className = 'toast on' + (bad ? ' bad' : ''); clearTimeout(tt); tt = setTimeout(() => t.className = 'toast' + (bad ? ' bad' : ''), 2400); };
 const run = async (btn, fn, ok) => { if (btn) btn.disabled = true; try { await fn(); if (ok) toast(ok); return true; } catch (e) { toast(e.message, true); return false; } finally { if (btn) btn.disabled = false; } };
 
+// ---------- "Are you sure?": shown before anything is published to the live website ----------
+// resolves 'yes', 'preview' or '' (cancelled)
+const sure = ({title = 'Are you sure?', body, yes = 'Publish', preview = false}) => new Promise(done => { const d = $('#sure');
+  $('#sureT').textContent = title; $('#sureB').innerHTML = body; $('#sureY').textContent = yes; $('#sureP').hidden = !preview;
+  const end = v => { d.close(); d.onclose = null; done(v); };
+  $('#sureY').onclick = () => end('yes'); $('#sureN').onclick = () => end(''); $('#sureP').onclick = () => end('preview'); d.onclose = () => done('');
+  d.showModal(); $('#sureN').focus(); });
+const LIVE = 'This is a permanent action. Your changes will go live on the website straight away, for every visitor.';
+
 // ---------- drawer ----------
 // one side panel, docked beside the page on wide screens so the page stays in view
 let panel = '';
@@ -299,7 +308,7 @@ const site = async () => {
     <div class="ed-bar"><span class="pick"><select id="edPage" aria-label="Page">${ED_PAGES.map(([u, n]) => `<option value="${u}"${u === edPath ? ' selected' : ''}>${n}</option>`).join('')}</select>${caret}</span>
       <div class="seg" id="edDev">${[['desktop', 'Desktop'], ['phone', 'Phone']].map(([v, n]) => `<button data-v="${v}" aria-pressed="${v === edDevice}">${n}</button>`).join('')}</div>
       <div class="seg" id="edMode">${[['edit', 'Edit'], ['browse', 'Browse']].map(([v, n]) => `<button data-v="${v}" aria-pressed="${v === edMode}">${n}</button>`).join('')}</div>
-      <span class="hint" id="edState"></span><button class="btn g sm" id="edHist">History</button><button class="btn sm" id="edPub">Publish</button></div>
+      <span class="hint" id="edState"></span><button class="btn g sm" id="edPrev" aria-pressed="false">Preview</button><button class="btn g sm" id="edHist">History</button><button class="btn sm" id="edPub">Publish</button></div>
     <div class="ed-note" id="edNote" hidden></div>
     <div class="ed-stage${edDevice === 'phone' ? ' phone' : ''}" id="edStage"><div class="ed-fit" id="edFit"><iframe id="edFrame" src="${SHOP + edPath}" title="Website editor"></iframe></div></div>`;
   const frame = $('#edFrame'), stage = $('#edStage'), fit = $('#edFit');
@@ -308,7 +317,7 @@ const site = async () => {
   const state = () => { const live = same(work, st.pub), kept = same(work, st.saved);
     $('#edState').textContent = live ? 'Published' : kept ? 'Draft not published' : 'Unsaved changes'; $('#edPub').disabled = live; };
   const save = async () => { tidy(work); await api('settings', {draft: same(work, st.pub) ? null : work}); st.saved = clone(work); setDirty(false); state(); toast('Draft saved'); };
-  const changed = () => { tidy(work); sendState(); state(); if (same(work, st.saved)) setDirty(false); else setDirty(true, save, () => { work = clone(st.saved); sendState(); state(); }); };
+  const changed = () => { tidy(work); sendState(); state(); if (same(work, st.saved)) setDirty(false); else setDirty(true, save, () => { const pv = showing === work; work = clone(st.saved); if (pv) showing = work; sendState(showing || work); state(); }); };
   // the page at desktop width, scaled down to fit when the panel is narrower; on Phone, a phone's width
   const size = () => { const w = stage.clientWidth, h = stage.clientHeight; if (edDevice === 'phone') { fit.style.cssText = ''; return; }
     const W = Math.max(w, 1180), k = w / W; fit.style.width = W + 'px'; fit.style.height = h / k + 'px'; fit.style.transform = k < 1 ? `scale(${k})` : ''; };
@@ -341,19 +350,27 @@ const site = async () => {
     stage.classList.toggle('phone', edDevice === 'phone'); size(); post({tiDevice: edDevice}); });
   $('#edMode').addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (!b || showing) return; edMode = b.dataset.v; $$('#edMode button').forEach(x => x.setAttribute('aria-pressed', x === b)); post({tiMode: edMode}); });
   // looking at an earlier version: the page shows it, without editing, until Back to your draft
-  const show = (v, label) => { showing = v; post({tiMode: 'browse'}); sendState(v); const n = $('#edNote'); n.hidden = false;
+  const show = (v, label) => { showing = v; $('#edPrev').setAttribute('aria-pressed', 'false'); post({tiMode: 'browse'}); sendState(v); const n = $('#edNote'); n.hidden = false;
     n.innerHTML = `<span>Showing ${esc(label)}</span><button class="btn g sm" id="edBack">Back to your draft</button>`;
-    $('#edBack').addEventListener('click', () => { showing = null; n.hidden = true; post({tiMode: edMode}); sendState(); }); };
+    $('#edBack').addEventListener('click', endPreview); };
   const publish = async (v, btn) => { const r = await api('publish', v); history = r.history; st = {pub: {copy: r.copy, layout: r.layout}, saved: {copy: clone(r.copy), layout: clone(r.layout)}};
-    work = clone(st.saved); setDirty(false); showing = null; $('#edNote').hidden = true; post({tiMode: edMode}); sendState(); state(); };
-  $('#edPub').addEventListener('click', e => { if (!confirm('Publish your changes to the website?')) return; run(e.currentTarget, () => publish(work), 'Published'); });
+    work = clone(st.saved); setDirty(false); endPreview(); state(); };
+  // Preview: the draft exactly as visitors will see it, with nothing to edit, inside the panel
+  const preview = () => { if (showing && showing !== work) return; showing = work; post({tiMode: 'browse'}); sendState(); const n = $('#edNote'); n.hidden = false; $('#edPrev').setAttribute('aria-pressed', 'true');
+    n.innerHTML = `<span>Preview of your changes. Nothing is live yet</span><span class="act"><button class="btn g sm" id="edBack">Back to editing</button><button class="btn sm" id="edPub2">Publish</button></span>`;
+    $('#edBack').addEventListener('click', endPreview); $('#edPub2').addEventListener('click', e => askPublish(e.currentTarget)); };
+  const endPreview = () => { showing = null; $('#edNote').hidden = true; $('#edPrev').setAttribute('aria-pressed', 'false'); post({tiMode: edMode}); sendState(); };
+  const askPublish = async btn => { const a = await sure({body: `<p>${LIVE}</p><p class="hint">Select Preview to see them first.</p>`, preview: true});
+    if (a === 'preview') return preview(); if (a === 'yes') run(btn, () => publish(work), 'Published'); };
+  $('#edPrev').addEventListener('click', () => showing === work ? endPreview() : preview());
+  $('#edPub').addEventListener('click', e => askPublish(e.currentTarget));
   $('#edHist').addEventListener('click', () => { const rows = [...history.map((h, i) => [h, i === 0 && same(h, st.pub) ? 'Live' : '', when(h.at)]), [{copy: {}, layout: {}}, same({}, st.pub) ? 'Live' : '', 'Original website']];
     drawer('History', `<p class="hint" style="margin-bottom:14px">Each time you publish, that version is kept here (the last 20). Photos and videos are not included: they change as soon as you save them.</p>
       <div class="picks">${rows.map(([h, tag, name], i) => `<div class="hrow"><b>${esc(name)}${tag ? ` <span class="pill Paid">${tag}</span>` : ''}</b><span class="act"><button class="btn g sm" data-show="${i}">View</button>${tag ? '' : `<button class="btn g sm" data-restore="${i}">Restore</button>`}</span></div>`).join('')}</div>`,
       same(st.saved, st.pub) && same(work, st.pub) ? '' : '<button class="btn danger" id="edDrop">Discard draft</button>', {kind: 'history'});
     $$('[data-show]').forEach(b => b.addEventListener('click', () => { const [h, , name] = rows[+b.dataset.show]; show(h, name === 'Original website' ? 'the original website' : `the version published ${name}`); }));
-    $$('[data-restore]').forEach(b => b.addEventListener('click', e => { const [h, , name] = rows[+b.dataset.restore]; if (!confirm(`Put ${name === 'Original website' ? 'the original website' : `the version from ${name}`} back on the website? Your unpublished changes will be replaced.`)) return;
-      run(e.currentTarget, async () => { await publish({copy: h.copy, layout: h.layout}); closeDrawer(); }, 'Restored'); }));
+    $$('[data-restore]').forEach(b => b.addEventListener('click', e => { const [h, , name] = rows[+b.dataset.restore]; const btn = e.currentTarget; sure({body: `<p>${LIVE}</p><p>${name === 'Original website' ? 'The original website' : `The version from ${esc(name)}`} will replace what is live now, and any unpublished changes will be cleared.</p>`, yes: 'Restore'}).then(a => { if (a !== 'yes') return;
+      run(btn, async () => { await publish({copy: h.copy, layout: h.layout}); closeDrawer(); }, 'Restored'); }); }));
     const dr = $('#edDrop'); dr && dr.addEventListener('click', e => { if (!confirm('Discard every change that has not been published?')) return;
       run(e.currentTarget, async () => { await api('settings', {draft: null}); st.saved = clone(st.pub); work = clone(st.pub); setDirty(false); sendState(); state(); closeDrawer(); }, 'Draft discarded'); }); });
   state(); };
@@ -384,8 +401,9 @@ const copyTab = async () => { const [{settings: s}, man] = await Promise.all([ap
   const save = async () => { const v = {copy, layout: st.saved.layout}; await api('settings', {draft: same(v, st.pub) ? null : v}); st.saved = clone(v); setDirty(false); state(); toast('Draft saved'); };
   const changed = () => { setDirty(true, save, () => { copy = clone(st.saved.copy); draw(); sendDraft(copy); state(); }); sendDraft(copy); state(); };
   draw(); draft = () => copy; state();
-  $('#cPub', view).addEventListener('click', e => { if (!confirm('Publish your changes to the website?')) return;
-    run(e.currentTarget, async () => { const r = await api('publish', {copy, layout: st.saved.layout}); st = {pub: {copy: r.copy, layout: r.layout}, saved: {copy: clone(r.copy), layout: clone(r.layout)}}; copy = clone(r.copy); setDirty(false); draw(); state(); }, 'Published'); });
+  $('#cPub', view).addEventListener('click', async e => { const btn = e.currentTarget, a = await sure({body: `<p>${LIVE}</p><p class="hint">Select Preview to see them first.</p>`, preview: true});
+    if (a === 'preview') return preview(PREVIEW_PATH[copyPg] || '/'); if (a !== 'yes') return;
+    run(btn, async () => { const r = await api('publish', {copy, layout: st.saved.layout}); st = {pub: {copy: r.copy, layout: r.layout}, saved: {copy: clone(r.copy), layout: clone(r.layout)}}; copy = clone(r.copy); setDirty(false); draw(); state(); }, 'Published'); });
   $('#cPrev', view).addEventListener('click', () => preview(PREVIEW_PATH[copyPg] || '/'));
   $('#cPages', view).addEventListener('click', e => { const b = e.target.closest('[data-pg]'); if (!b) return; copyPg = b.dataset.pg; draw(); scrollTo({top: 0, behavior: 'smooth'}); if (panel === 'preview' && PREVIEW_PATH[copyPg]) preview(PREVIEW_PATH[copyPg]); });
   list.addEventListener('input', e => { const ta = e.target;
