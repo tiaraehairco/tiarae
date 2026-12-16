@@ -667,7 +667,7 @@ select.input{appearance:none;background:#fff url("data:image/svg+xml,%3Csvg xmln
 .ab-figs b{display:block;font-size:72px;line-height:1;font-weight:300}
 .ab-figs span{font-size:14px;color:var(--mocha)}
 .ab-note{background:var(--ivory);border-radius:var(--r);padding:40px;display:flex;align-items:center;gap:28px}
-.ab-note h3{font-size:30px;margin-bottom:6px}.ab-note p{color:var(--mocha);font-size:15px}
+.ab-note h3{font-size:30px;margin-bottom:6px}.ab-note p{color:var(--mocha);font-size:16px}
 .cta{background:var(--cocoa);border-radius:20px;padding:96px 48px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:20px}
 .cta .serif{color:#fff}.cta p{color:rgba(255,255,255,.75)}
 .cta .btn.iv{background:#fff;border-color:#fff;--fill:var(--cocoa)}.cta .btn.iv:hover{color:#fff;border-color:#fff}

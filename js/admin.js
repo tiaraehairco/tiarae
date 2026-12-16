@@ -284,15 +284,20 @@ let copyPg = 'index';
 const copyTab = async () => { const [{settings: s}, man] = await Promise.all([api('settings'), fetch('/copy.json', {cache: 'no-store'}).then(r => r.json())]);
   const clone = o => JSON.parse(JSON.stringify(o || {}));
   let copy = clone(s.copy);
-  const pages = man.pages, count = id => Object.keys(copy[id] || {}).length;
+  const pages = man.pages, stOf = id => (copy._style || {})[id] || {}, count = id => new Set([...Object.keys(copy[id] || {}), ...Object.keys(stOf(id))]).size;
+  const SIZES = [12, 13, 14, 15, 16, 17, 18, 20, 22, 24, 28, 32, 36, 42, 48, 56, 64], ALIGN = [['left', 'Left'], ['center', 'Centre'], ['right', 'Right']];
+  const opts = (list, cur) => list.map(([v, n]) => `<option value="${v}"${String(cur) === String(v) ? ' selected' : ''}>${n}</option>`).join('');
+  const styleRow = st => `<div class="sty"><label>Font size <select class="input" data-st="size"><option value="">Default</option>${opts(SIZES.map(n => [n, n + 'px']), st.size)}</select></label>
+    <label>Alignment <select class="input" data-st="align"><option value="">Default</option>${opts(ALIGN, st.align)}</select></label></div>`;
   view.innerHTML = head('Copy', '', '<button class="btn g" id="cPrev">Preview</button>', 'Wording across every page of the website') + '<div class="copy"><div class="pages" id="cPages"></div><div class="fields" id="cList"></div></div>';
   const list = $('#cList', view);
   const nav = () => { $('#cPages', view).innerHTML = pages.map(g => [g.id, g.id === 'all' ? 'All pages' : g.name]).map(([id, n]) => `<button data-pg="${id}" aria-current="${id === copyPg}">${esc(n)}${count(id) ? `<span class="n">${count(id)}</span>` : ''}</button>`).join(''); };
   const draw = () => { nav();
     { const g = pages.find(x => x.id === copyPg), mine = copy[copyPg] || {};
-      list.innerHTML = `<input class="input q" id="cQ" placeholder="Search ${esc(g.id === 'all' ? 'every page' : g.name)}">` + g.items.map(t => { const ch = t in mine;
-        return `<div class="fld${ch ? ' ch' : ''}" data-s="${esc(t.toLowerCase())}"><textarea class="input" rows="1" data-o="${esc(t)}">${esc(ch ? mine[t] : t)}</textarea>
-          <div class="was"${ch ? '' : ' hidden'}>Was: ${esc(t)} <button class="link" data-r>Restore</button></div></div>`; }).join('');
+      const sts = stOf(copyPg);
+      list.innerHTML = `<input class="input q" id="cQ" placeholder="Search ${esc(g.id === 'all' ? 'every page' : g.name)}">` + g.items.map(t => { const ch = t in mine, st = sts[t] || {};
+        return `<div class="fld${ch || sts[t] ? ' ch' : ''}" data-s="${esc(t.toLowerCase())}" data-o="${esc(t)}"><textarea class="input" rows="1" data-o="${esc(t)}">${esc(ch ? mine[t] : t)}</textarea>
+          ${styleRow(st)}<div class="was"${ch ? '' : ' hidden'}>Was: ${esc(t)} <button class="link" data-r>Restore</button></div></div>`; }).join('');
       $('#cQ', list).addEventListener('input', e => { const q = e.target.value.toLowerCase(); $$('.fld', list).forEach(f => f.hidden = !(f.dataset.s.includes(q) || $('textarea', f).value.toLowerCase().includes(q))); }); }
     $$('textarea', list).forEach(grow); };
   const save = async () => { await api('settings', {copy}); s.copy = clone(copy); setDirty(false); toast('Copy saved'); };
@@ -302,7 +307,13 @@ const copyTab = async () => { const [{settings: s}, man] = await Promise.all([ap
   $('#cPages', view).addEventListener('click', e => { const b = e.target.closest('[data-pg]'); if (!b) return; copyPg = b.dataset.pg; draw(); scrollTo({top: 0, behavior: 'smooth'}); if (panel === 'preview' && PREVIEW_PATH[copyPg]) preview(PREVIEW_PATH[copyPg]); });
   list.addEventListener('input', e => { const ta = e.target;
     if (ta.dataset.o != null) { const o = ta.dataset.o, v = ta.value.replace(/\s*\n\s*/g, ' '), m = copy[copyPg] = copy[copyPg] || {};
-      if (v === o) delete m[o]; else m[o] = v; const f = ta.closest('.fld'); f.classList.toggle('ch', v !== o); $('.was', f).hidden = v === o; nav(); changed(); } });
+      if (v === o) delete m[o]; else m[o] = v; const f = ta.closest('.fld'); f.classList.toggle('ch', v !== o || o in stOf(copyPg)); $('.was', f).hidden = v === o; nav(); changed(); } });
+  list.addEventListener('change', e => { const sel = e.target; if (!sel.dataset.st) return; const f = sel.closest('.fld'), o = f.dataset.o;
+    const all = copy._style = copy._style || {}, m = all[copyPg] = all[copyPg] || {}, st = {...(m[o] || {})};
+    if (sel.value) st[sel.dataset.st] = sel.dataset.st === 'size' ? +sel.value : sel.value; else delete st[sel.dataset.st];
+    if (Object.keys(st).length) m[o] = st; else delete m[o];
+    if (!Object.keys(m).length) delete all[copyPg]; if (!Object.keys(all).length) delete copy._style;
+    f.classList.toggle('ch', o in (copy[copyPg] || {}) || o in stOf(copyPg)); nav(); changed(); });
   list.addEventListener('click', e => {
     if (e.target.closest('[data-r]')) { const ta = $('textarea', e.target.closest('.fld')); ta.value = ta.dataset.o; ta.dispatchEvent(new Event('input', {bubbles: true})); grow(ta); } });
 };

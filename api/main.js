@@ -46,8 +46,16 @@ const settle = async reference => {
 };
 
 // website wording from the admin panel: plain text only, {page: {original: replacement}}
+const COPY_SIZES = [12, 13, 14, 15, 16, 17, 18, 20, 22, 24, 28, 32, 36, 42, 48, 56, 64], COPY_ALIGN = ['left', 'center', 'right'];
 const cleanCopy = c => { const out = {}; for (const [pg, m] of Object.entries(c && typeof c === 'object' ? c : {})) { if (!/^[a-z]{2,12}$/.test(pg) || !m || typeof m !== 'object') continue;
-  for (const [o, v] of Object.entries(m)) { if (typeof v !== 'string' || o.length > 2000 || v.length > 2000 || v === o) continue; (out[pg] = out[pg] || {})[o] = v.replace(/\s+/g, ' ').trim(); } } return out; };
+  for (const [o, v] of Object.entries(m)) { if (typeof v !== 'string' || o.length > 2000 || v.length > 2000 || v === o) continue; (out[pg] = out[pg] || {})[o] = v.replace(/\s+/g, ' ').trim(); } }
+  // _style: {page: {original: {size, align}}}, the font size (px) and alignment chosen for a piece of wording
+  const st = c && c._style && typeof c._style === 'object' ? c._style : {};
+  for (const [pg, m] of Object.entries(st)) { if (!/^[a-z]{2,12}$/.test(pg) || !m || typeof m !== 'object') continue;
+    for (const [o, v] of Object.entries(m)) { if (o.length > 2000 || !v || typeof v !== 'object') continue; const x = {};
+      if (COPY_SIZES.includes(+v.size)) x.size = +v.size; if (COPY_ALIGN.includes(v.align)) x.align = v.align;
+      if (Object.keys(x).length) ((out._style = out._style || {})[pg] = out._style[pg] || {})[o] = x; } }
+  return out; };
 
 const routes = {
   // ---------- storefront ----------

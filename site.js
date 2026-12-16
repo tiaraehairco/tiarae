@@ -21,7 +21,16 @@ const SEEN = new WeakMap(); // node -> {o: original wording, v: what was written
 const pick = t => { const a = (COPY[PAGE] || {})[t], b = (COPY.all || {})[t]; return a != null ? a : b != null ? b : t; };
 const skip = el => !el || el.closest('script,style,svg,textarea,#ticker');
 const swapNode = n => { const cur = n.nodeValue, s = SEEN.get(n), o = s && s.v === cur ? s.o : norm(cur); if (!o) return;
-  const v = pick(o); const next = v === o && !s ? cur : cur.replace(/\S(?:[\s\S]*\S)?/, v.replace(/\$/g, '$$$$')); if (next !== cur) n.nodeValue = next; SEEN.set(n, {o, v: n.nodeValue}); };
+  const v = pick(o); const next = v === o && !s ? cur : cur.replace(/\S(?:[\s\S]*\S)?/, v.replace(/\$/g, '$$$$')); if (next !== cur) n.nodeValue = next; SEEN.set(n, {o, v: n.nodeValue}); styleNode(n, o); };
+// font size and alignment chosen in the admin panel: COPY._style = {page: {original: {size, align}}}
+const STYLED = new Map(); // element -> its own inline font-size and text-align before any change
+const pickSt = o => { const st = COPY._style || {}; return (st[PAGE] || {})[o] || (st.all || {})[o] || null; };
+const blockOf = el => { for (let e = el; e && e !== document.body; e = e.parentElement) if (!/^inline/.test(getComputedStyle(e).display)) return e; return el; };
+const setSt = (el, prop, val) => { if (!STYLED.has(el)) STYLED.set(el, {fontSize: el.style.fontSize, textAlign: el.style.textAlign}); el.style[prop] = val; };
+const styleNode = (n, o) => { const st = pickSt(o), el = n.parentElement; if (!st || !el) return;
+  if (st.size) setSt(el, 'fontSize', st.size >= 24 ? `min(${st.size}px, ${st.size / 4}vw)` : st.size + 'px');
+  if (st.align) setSt(blockOf(el), 'textAlign', st.align); };
+const clearSt = () => { STYLED.forEach((was, el) => { el.style.fontSize = was.fontSize; el.style.textAlign = was.textAlign; }); STYLED.clear(); };
 const swapAttr = el => { const s = SEEN.get(el), cur = el.getAttribute('placeholder'), o = s && s.v === cur ? s.o : norm(cur || ''); if (!o) return;
   const v = pick(o); if (v !== cur) el.setAttribute('placeholder', v); SEEN.set(el, {o, v}); };
 const swapIn = root => { if (root.nodeType === 3) { if (!skip(root.parentElement)) swapNode(root); return; } if (root.nodeType !== 1 || skip(root)) return;
@@ -29,7 +38,7 @@ const swapIn = root => { if (root.nodeType === 3) { if (!skip(root.parentElement
   for (let n; (n = w.nextNode());) swapNode(n);
   (root.matches('[placeholder]') ? [root] : []).concat([...root.querySelectorAll('[placeholder]')]).forEach(swapAttr); };
 let TT = {o: '', v: null};
-const swapAll = () => { swapIn(document.body); const o = document.title === TT.v ? TT.o : norm(document.title), t = pick(o); if (document.title !== t) document.title = t; TT = {o, v: document.title}; };
+const swapAll = () => { clearSt(); swapIn(document.body); const o = document.title === TT.v ? TT.o : norm(document.title), t = pick(o); if (document.title !== t) document.title = t; TT = {o, v: document.title}; };
 const hasCopy = () => Object.keys(COPY).some(k => Object.keys(COPY[k] || {}).length);
 let watching = false;
 const watchCopy = () => { if (watching) return; watching = true; new MutationObserver(ms => { for (const m of ms) { if (m.type === 'characterData') swapIn(m.target); else m.addedNodes.forEach(swapIn); } })
