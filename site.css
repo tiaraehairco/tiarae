@@ -724,6 +724,8 @@ body[data-page=checkout] #main{background:var(--ivory);padding-bottom:96px}
 .rd{width:18px;height:18px;border-radius:50%;border:1px solid var(--cocoa);display:flex;align-items:center;justify-content:center;flex:none}
 .opt.on .rd:after{content:'';width:9px;height:9px;border-radius:50%;background:var(--cocoa)}
 .opt .pay{display:flex;gap:6px}.opt .pb{box-shadow:0 0 0 1px var(--sand)}
+.opt.quote small{display:block;margin-top:4px;line-height:1.6}.opt.quote a{text-decoration:underline;text-underline-offset:3px;color:var(--cocoa)}
+#coPay:disabled{opacity:.45;cursor:not-allowed}
 .co-f .btn.big{margin-top:8px}
 .secure{display:flex;justify-content:center;align-items:center;gap:8px}.secure svg{width:16px;height:16px;stroke:var(--mocha);fill:none;stroke-width:1.2}
 .co-sum{position:sticky;top:150px}

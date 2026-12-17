@@ -100,7 +100,7 @@ const P = {
 const KEYS = ['amara','noa','moriah'];
 const SH = []; for (const k of KEYS) P[k].shades.forEach((s, i) => SH.push({k, s, i, img:P[k].imgs[i]}));
 // prices, delivery fees and sold-out shades; /api/config replaces these with the values set in the admin panel
-const CFG = {prices:{amara:{'12″':7500, '24″':9000}, noa:{'28″':14500}, moriah:{'26″':16500}}, free:100000, fees:{lagos:2500, ibadan:4500}, soldOut:[]};
+const CFG = {prices:{amara:{'12″':7500, '24″':9000}, noa:{'28″':14500}, moriah:{'26″':16500}}, free:100000, fees:{lagos:2500, ibadan:4500}, zones:[], soldOut:[]};
 const PRICE = (k, l) => (CFG.prices[k] || {})[l] || 0;
 const naira = n => '₦' + Math.round(n).toLocaleString('en-GB');
 const url = (k, i = 0) => `/product?k=${k}${i ? '&s=' + i : ''}`;

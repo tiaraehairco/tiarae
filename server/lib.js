@@ -20,6 +20,11 @@ const DEFAULTS = {
   prices: {amara: {'12″': 7500, '24″': 9000}, noa: {'28″': 14500}, moriah: {'26″': 16500}},
   free: 100000,
   fees: {lagos: 2500, ibadan: 4500},
+  // Lagos delivery zones and their fees; anywhere else (Ibadan included) is quoted by message
+  zones: [['Lekki Phase 2', 2000], ['Lekki Phase 1', 2500], ['Chevron / Ikate', 2500], ['Ajah / VGC / Ikota', 3000], ['Sangotedo', 3500], ['Awoyaya', 4500],
+    ['Oniru', 3000], ['Victoria Island', 3500], ['Ikoyi', 3500], ['Obalende / Falomo', 3500], ['Lagos Island / Marina', 4000], ['Apapa', 5500],
+    ['Gbagada / Anthony', 4000], ['Maryland / Ikeja', 4500], ['Yaba / Surulere', 4500], ['Ojota / Magodo', 4500], ['Oshodi / Ilupeju', 5000], ['Berger / Ogba', 5500],
+    ['Agege / Ojodu', 6000], ['Festac Town', 6000], ['Ikorodu', 6500], ['Egbeda / Idimu', 7000], ['Iyana Ipaja / Ojo', 7000], ['Badagry', 9000]].map(([n, fee]) => ({n, fee})),
   soldOut: [],
   discounts: {},
   welcomeCode: '',

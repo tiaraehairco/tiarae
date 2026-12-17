@@ -61,7 +61,7 @@
       <div class="seg" role="radiogroup" aria-label="Deliver to"><button type="button" role="radio" aria-checked="true" data-to="me">Me</button><button type="button" role="radio" aria-checked="false" data-to="braider">My braider</button></div>
       <div class="fld2"><label class="fld"><span id="nmL">Full name</span><input class="input" name="name" autocomplete="name" required></label><label class="fld"><span>City</span><select class="input" name="state" id="coState"></select></label></div>
       <label class="fld"><span>Street address</span><input class="input" name="address" autocomplete="street-address" required></label>
-      <label class="fld"><span>Area or town</span><input class="input" name="area" autocomplete="address-level2" required></label>
+      <label class="fld" id="coZoneF"><span>Area</span><select class="input" name="area" id="coZone" required></select></label>
       <div class="opts" id="coShip"></div>
     </fieldset>
     <fieldset class="co-s"><legend><span class="n">3</span>Payment</legend>
@@ -69,7 +69,7 @@
     </fieldset>
     <p class="fine" id="coMsg" aria-live="polite"></p>
     <button class="btn w big" type="submit" id="coPay">Pay</button>
-    <p class="fine c">We deliver to Lagos and Ibadan. Nationwide delivery is coming soon.</p>
+    <p class="fine c">We deliver across Lagos. For Ibadan and other locations, message us for a delivery quote.</p>
     <p class="fine c secure"><svg viewBox="0 0 24 24"><rect x="5.5" y="11" width="13" height="9" rx="1"/><path d="M8.5 11V8.5a3.5 3.5 0 0 1 7 0V11"/></svg>Encrypted and processed by Paystack</p>
   </form>
   <aside class="co-sum"><div class="sum-in" id="coSum"></div></aside>

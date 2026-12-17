@@ -76,7 +76,7 @@ const cleanDraft = d => d && typeof d === 'object' ? {copy: cleanCopy(d.copy), l
 const routes = {
   // ---------- storefront ----------
   'GET health': async () => ({commit: (process.env.VERCEL_GIT_COMMIT_SHA || 'local').slice(0, 7), env: Object.fromEntries(['DATABASE_URL', 'ADMIN_PASSWORD', 'SESSION_SECRET', 'PAYSTACK_SECRET_KEY', 'LOOPS_API_KEY'].map(k => [k, !!process.env[k]]))}),
-  'GET config': async () => { const s = await L.getSettings(); return {prices: s.prices, free: s.free, fees: s.fees, soldOut: s.soldOut, copy: s.copy, layout: s.layout || {}, images: await IM.versions().catch(() => ({})), home: H.read(s)}; },
+  'GET config': async () => { const s = await L.getSettings(); return {prices: s.prices, free: s.free, fees: s.fees, zones: s.zones, soldOut: s.soldOut, copy: s.copy, layout: s.layout || {}, images: await IM.versions().catch(() => ({})), home: H.read(s)}; },
   'GET img': (req, res) => IM.serve(req, res),
   'GET admin/images': async () => ({images: IM.LIST, versions: await IM.versions(), home: await H.get(), original: H.DEFAULT, catalogue: L.CATALOGUE}),
   'POST admin/media-part': async (req, res, body, raw) => IM.part(clean(req.query.path, 80), Math.round(+req.query.at || 0), Math.round(+req.query.total || 0), raw),
@@ -142,7 +142,9 @@ const routes = {
   // ---------- checkout with Paystack ----------
   'POST checkout': async (req, res, body) => {
     const s = await L.getSettings();
-    const city = body.city === 'ibadan' ? 'ibadan' : body.city === 'lagos' ? 'lagos' : null; if (!city) throw fail(400, 'We deliver to Lagos and Ibadan only for now.');
+    // online orders are for the listed Lagos zones; anywhere else gets a quote by message first
+    const zone = body.city === 'lagos' && (s.zones || []).find(z => z.n === clean(body.area, 120)), city = 'lagos';
+    if (!zone) throw fail(400, 'Is your location not listed? Kindly send us an email or Instagram DM with your full delivery address, and we’ll send you a delivery quote before you place your order.');
     const email = clean(body.email, 200).toLowerCase(); if (!isEmail(email)) throw fail(400, 'Please enter a valid email address.');
     const f = {phone: clean(body.phone, 30), name: clean(body.name, 120), address: clean(body.address, 300), area: clean(body.area, 120)};
     if (Object.values(f).some(v => !v)) throw fail(400, 'Please complete the delivery details.');
@@ -158,7 +160,7 @@ const routes = {
     if (pct && s.welcomeCode && code === String(s.welcomeCode).toUpperCase()) { const me = sameEmail(email), tel = samePhone(f.phone);
       const used = await sql()`select email, phone from orders where upper(code) = ${code} and status not in ('Awaiting payment', 'Cancelled')`;
       if (used.some(o => sameEmail(o.email) === me || (tel && samePhone(o.phone) === tel))) throw fail(409, 'This welcome code has already been used. Please remove it to continue.'); }
-    const delivery = city === 'lagos' && subtotal >= s.free ? 0 : s.fees[city];
+    const delivery = subtotal >= s.free ? 0 : zone.fee;
     const total = subtotal - discount + delivery, reference = 'TH' + Date.now().toString(36) + L.crypto.randomBytes(3).toString('hex');
     const who = L.customer(req);
     const [o] = await sql()`insert into orders (reference, email, phone, name, address, area, city, deliver_to, items, subtotal, discount, code, delivery, total, customer_id)
@@ -300,7 +302,8 @@ const routes = {
     return {done: from + rows.length, total: n}; },
 
   'GET admin/settings': async () => ({settings: await L.getSettings(), catalogue: L.CATALOGUE}),
-  'POST admin/settings': async (req, res, body) => { const allowed = ['prices', 'free', 'fees', 'soldOut', 'discounts', 'welcomeCode', 'reviewSummary', 'copy', 'layout', 'draft', 'todos'];
+  'POST admin/settings': async (req, res, body) => { const allowed = ['prices', 'free', 'fees', 'zones', 'soldOut', 'discounts', 'welcomeCode', 'reviewSummary', 'copy', 'layout', 'draft', 'todos'];
+    if ('zones' in body) body.zones = (Array.isArray(body.zones) ? body.zones : []).slice(0, 100).map(z => ({n: clean(z && z.n, 60), fee: Math.max(0, Math.round(+(z && z.fee) || 0))})).filter(z => z.n);
     if ('copy' in body) body.copy = cleanCopy(body.copy);
     if ('layout' in body) body.layout = cleanLayout(body.layout);
     if ('draft' in body) body.draft = cleanDraft(body.draft);
