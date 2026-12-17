@@ -264,15 +264,14 @@ const prices = async () => { const {settings: s0, catalogue: c} = await api('set
     view.innerHTML = head('Prices', '', '', 'Changes appear on the shop once saved') + `
     <div class="sec"><div><h2>Bundles${tip('Price per bundle')}</h2></div><div class="grid">${Object.entries(c).flatMap(([k, p]) => p.lens.map(l => `<label class="f">${esc(p.name)} ${inches(l)}<span class="money"><input class="input" type="number" min="0" data-price="${k}|${l}" value="${(s.prices[k] || {})[l] || ''}"></span></label>`)).join('')}</div></div>
     <div class="sec"><div><h2>Delivery${tip('Lagos areas and their fees at checkout. Anywhere else is asked to message for a quote')}</h2></div><div class="codes">
-      <div id="zoneRows">${(s.zones || []).map(z => zoneRow(z.n, z.fee)).join('')}</div><button class="btn g sm" data-addz>Add area</button>
-      <label class="f" style="margin-top:24px;max-width:320px">Free in Lagos over<span class="money"><input class="input" type="number" min="0" id="free" value="${s.free}"></span></label></div></div>
+      <div id="zoneRows">${(s.zones || []).map(z => zoneRow(z.n, z.fee)).join('')}</div><button class="btn g sm" data-addz>Add area</button></div></div>
     <div class="sec"><div><h2>Sold out${tip('Tap a shade to mark it sold out in that length')}</h2></div><div>${Object.entries(c).flatMap(([k, p]) => p.lens.map(l => `<p class="hint">${esc(p.name)} ${inches(l)}</p><div class="toggles">${p.shades.map(sh => `<button class="toggle" data-so="${k}|${sh}|${l}" aria-pressed="${s.soldOut.includes(`${k}|${sh}`) || s.soldOut.includes(`${k}|${sh}|${l}`)}">${esc(sh)}</button>`).join('')}</div>`)).join('')}</div></div>
     <div class="sec"><div><h2>Discount codes${tip('Entered at checkout')}</h2></div><div class="codes">
       <div id="codeRows">${codes.map(([k, v]) => codeRow(k, v)).join('')}</div><button class="btn g sm" data-add>Add code</button>
       <label class="f" style="margin-top:24px;max-width:320px"><span>Sign-up code${tip('Shown to new newsletter subscribers')}</span><select class="input" id="wcode"><option value="">None</option>${codes.map(([k]) => `<option${k === s.welcomeCode ? ' selected' : ''}>${esc(k)}</option>`).join('')}</select></label></div></div>`; };
   const read = () => { const p = {}; $$('[data-price]', view).forEach(i => { const [k, l] = i.dataset.price.split('|'); (p[k] = p[k] || {})[l] = Math.max(0, Math.round(+i.value)); });
     const discounts = {}; $$('#codeRows .row', view).forEach(r => { const code = $('[data-code]', r).value.trim().toUpperCase(); if (code) discounts[code] = Math.round(+$('[data-pct]', r).value); });
-    return {prices: p, discounts, welcomeCode: $('#wcode').value, zones: $$('#zoneRows .row', view).map(r => ({n: $('[data-zn]', r).value.trim(), fee: Math.round(+$('[data-zf]', r).value)})).filter(z => z.n), free: Math.round(+$('#free').value), soldOut: $$('[data-so][aria-pressed=true]', view).map(b => b.dataset.so)}; };
+    return {prices: p, discounts, welcomeCode: $('#wcode').value, zones: $$('#zoneRows .row', view).map(r => ({n: $('[data-zn]', r).value.trim(), fee: Math.round(+$('[data-zf]', r).value)})).filter(z => z.n), soldOut: $$('[data-so][aria-pressed=true]', view).map(b => b.dataset.so)}; };
   const save = async () => { const v = read();
     if (Object.values(v.prices).some(p => Object.values(p).some(x => !x))) throw new Error('Every bundle needs a price');
     if (!v.zones.length) throw new Error('Add at least one delivery area');

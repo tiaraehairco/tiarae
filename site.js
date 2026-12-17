@@ -124,7 +124,6 @@ let cart = store.get('tiCart'), wish = store.get('tiWish');
 const isWished = (k, s) => wish.some(w => w.k === k && w.s === s);
 const cartCount = () => cart.reduce((n, x) => n + x.q, 0);
 const subtotal = () => cart.reduce((n, x) => n + PRICE(x.k, x.l) * x.q, 0);
-const free = () => CFG.free;
 
 // ---------- header ----------
 let lastY = 0; const hdr = $('#hdr');
@@ -169,9 +168,7 @@ const renderCart = () => { const n = cartCount(), sub = subtotal();
   $('#dcN').textContent = n; $('#dwN').textContent = wish.length;
   $('#drCart').innerHTML = cart.length ? cart.map(line).join('') : `<div class="dr-empty"><p class="serif d3">Your cart is empty</p><p class="muted">Most full looks use four to six bundles.</p><a class="btn" href="/shop">Shop the collection</a></div>`;
   $('#drWish').innerHTML = wish.length ? wish.map((w, i) => `<div class="cl"><a class="cl-img" href="${url(w.k, P[w.k].shades.indexOf(w.s))}"><img src="${A(imgOf(w.k, w.s))}" alt=""></a><div class="cl-b"><div class="row jb"><a class="serif cl-n" href="${url(w.k, P[w.k].shades.indexOf(w.s))}">${P[w.k].name}</a><span>${P[w.k].price}</span></div><div class="cl-m">${dot(w.s)}${shadeName(w.s)}</div><div class="row jb ac"><button class="add" data-add="${w.k}|${w.s}|${P[w.k].lens[P[w.k].lens.length - 1]}">Add to cart<svg viewBox="0 0 24 24"><path d="M12 6v12M6 12h12"/></svg></button><button class="lk muted sm" data-unwish="${i}">Remove</button></div></div></div>`).join('') : `<div class="dr-empty"><p class="serif d3">Nothing saved yet</p><p class="muted">Tap the heart on any shade to keep it here.</p><a class="btn o" href="/shop">Browse shades</a></div>`;
-  const left = Math.max(0, free() - sub);
-  $('#drFoot').innerHTML = `<div class="free"><span>${left ? `${naira(left)} away from free delivery in Lagos` : 'You have free delivery in Lagos'}</span><i><b style="width:${Math.min(100, sub / free() * 100)}%"></b></i></div>
-    <div class="row jb tot"><span>Subtotal</span><span>${naira(sub)}</span></div><p class="fine">Delivery is worked out at checkout.</p><a class="btn w" href="/checkout">Checkout</a>`;
+  $('#drFoot').innerHTML = `<div class="row jb tot"><span>Subtotal</span><span>${naira(sub)}</span></div><p class="fine">Delivery is worked out at checkout.</p><a class="btn w" href="/checkout">Checkout</a>`;
   if (open && open.id === 'm-cart') $('#drFoot').hidden = $('#drCart').hidden || !cart.length;
   $$('[data-wish]').forEach(h => { const [k, s] = h.dataset.wish.split('|'); h.setAttribute('aria-pressed', isWished(k, s)); });
   document.dispatchEvent(new CustomEvent('ti:cart')); };

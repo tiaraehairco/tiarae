@@ -160,7 +160,7 @@ const routes = {
     if (pct && s.welcomeCode && code === String(s.welcomeCode).toUpperCase()) { const me = sameEmail(email), tel = samePhone(f.phone);
       const used = await sql()`select email, phone from orders where upper(code) = ${code} and status not in ('Awaiting payment', 'Cancelled')`;
       if (used.some(o => sameEmail(o.email) === me || (tel && samePhone(o.phone) === tel))) throw fail(409, 'This welcome code has already been used. Please remove it to continue.'); }
-    const delivery = subtotal >= s.free ? 0 : zone.fee;
+    const delivery = zone.fee;
     const total = subtotal - discount + delivery, reference = 'TH' + Date.now().toString(36) + L.crypto.randomBytes(3).toString('hex');
     const who = L.customer(req);
     const [o] = await sql()`insert into orders (reference, email, phone, name, address, area, city, deliver_to, items, subtotal, discount, code, delivery, total, customer_id)

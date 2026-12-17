@@ -10,8 +10,8 @@ const sub = () => TI.cart.reduce((n, x) => n + PRICE(x.k, x.l) * x.q, 0);
 const off = () => Math.round(sub() * st.pct / 100);
 const zone = () => st.ship === 'lagos' && (CFG.zones || []).find(z => z.n === st.zone);
 const quote = () => st.ship !== 'lagos' || st.zone === 'other'; // not listed: no online order until we've quoted
-const fee = () => { const z = zone(); return !z || sub() >= CFG.free ? 0 : z.fee; };
-const feeText = () => zone() ? (fee() ? naira(fee()) : 'Free') : quote() ? 'By quote' : 'Choose your area';
+const fee = () => { const z = zone(); return z ? z.fee : 0; };
+const feeText = () => zone() ? naira(fee()) : quote() ? 'By quote' : 'Choose your area';
 const ships = () => { if (!$('#coState')) return; // gone once the empty-cart message replaces the form
   st.ship = $('#coState').value; const sel = $('#coZone'), zs = CFG.zones || [];
   const opts = `<option value="">Choose your area</option>${zs.map(z => `<option>${z.n}</option>`).join('')}<option value="other">Other location</option>`;
@@ -19,7 +19,7 @@ const ships = () => { if (!$('#coState')) return; // gone once the empty-cart me
   $('#coZoneF').hidden = st.ship !== 'lagos'; sel.required = st.ship === 'lagos';
   const z = zone();
   $('#coShip').innerHTML = quote() ? `<div class="opt on quote"><div><b>Delivery quote</b><small>${QUOTE}</small></div></div>`
-    : z ? `<label class="opt on"><span class="rd"></span><div><b>${z.n} delivery</b><small>Within 24 to 48 hours</small></div><span>${fee() ? naira(fee()) : 'Free'}</span></label>` : ''; };
+    : z ? `<label class="opt on"><span class="rd"></span><div><b>${z.n} delivery</b><small>Within 24 to 48 hours</small></div><span>${naira(fee())}</span></label>` : ''; };
 const summary = () => { const c = TI.cart;
   if (!c.length) { $('#co').classList.add('empty-co'); $('#coSum').innerHTML = ''; $('.co-f').innerHTML = `<div class="dr-empty"><h1 class="serif d2">Your cart is empty</h1><p class="muted">Add a few bundles and come back here to check out.</p><a class="btn" href="/shop">Shop the collection</a></div>`; return; }
   $('#coSum').innerHTML = `<h2 class="lab">Order summary</h2>${c.map(x => `<div class="sl"><span class="sl-img"><img src="${A(imgOf(x.k, x.s))}" alt=""><i>${x.q}</i></span><div><b>${P[x.k].name}</b><small>${dot(x.s)}${shadeName(x.s)}, ${x.l.replace('″', ' inches')}</small></div><span>${naira(PRICE(x.k, x.l) * x.q)}</span></div>`).join('')}
